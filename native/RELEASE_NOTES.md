@@ -1,24 +1,24 @@
 ## 预览版说明
 
-这是 WinUI 3 + C# 原生客户端的第二个预览版本，现有 Tauri 客户端仍作为稳定基线。
+这是 WinUI 3 + C# 原生客户端的第三个预览版本，现有 Tauri 客户端仍作为稳定基线。
 
-- 首次安装请使用发布中的 `Runvoke-Setup_<版本>.exe`。引导器会信任随包签名证书、安装 Windows App Runtime 和 Runvoke，不需要 App Installer。
-- 引导器尚未做代码签名，Windows 可能显示 SmartScreen 提示，选择“更多信息 → 仍要运行”即可。
-- 系统需要 .NET 8 运行时；缺失时安装器会提示并打开下载页面。
-- 已经安装 `0.2.0-dev.1` 的用户需要手动安装一次本版本；从本版本开始，应用内更新不再依赖 `.msix` 文件关联。
+- 开启预览更新的 Tauri 用户会收到迁移更新：安装器会自动卸载 Tauri 版、备份并迁移项目配置、安装原生版。
+- Tauri 稳定通道不受影响；本次迁移只写入 `latest-prerelease.json`。
+- 首次安装或迁移后仍需要 .NET 8 运行时；缺失时安装器会提示并打开下载页面。
+- 如果本机还注册着 Visual Studio 开发模式包，安装器会自动移除旧注册后再安装签名版本。
 
 ## 新增功能
 
-- 新增 NativeAOT 编写的 EXE 引导安装器，自动处理签名证书、Windows App Runtime 依赖和 MSIX 安装。
-- 应用内更新改为直接调用 `Add-AppxPackage` 安装 MSIX，并在安装成功后自动重新启动 Runvoke。
-- 预览更新继续使用独立的 `latest-native-prerelease.json`，不影响 Tauri 稳定更新。
+- 新增 Tauri → WinUI 原生迁移桥接：迁移安装包通过 Tauri 更新器下载，自动完成卸载、配置迁移和原生安装。
+- 引导安装器自动识别并处理开发模式包，不再需要手动执行 `Remove-AppxPackage`。
+- 迁移安装包使用 Tauri minisign 签名，Tauri 更新器可正常校验。
 
 ## 问题修复
 
-- 修复 `.msix` 未关联 App Installer 时，双击安装或应用内更新会弹出“选择打开方式”的问题。
-- 修复更新安装失败时缺少明确日志入口的问题，安装日志写入 `%TEMP%\Runvoke\setup.log`。
+- 修复开发模式 MSIX 与签名 MSIX 冲突（`0x80073CFB`）时需要手动卸载的问题。
+- 修复 Tauri 版与原生版并存时更新链路需要人工判断安装方式的问题。
 
 ## 体验优化
 
-- 更新安装前继续停止全部项目任务，并使用 `-ForceApplicationShutdown` 避免包被占用导致更新失败。
-- 引导安装器会跳过已受信任的证书，并在安装完成后自动启动应用。
+- 迁移前自动备份 Tauri 配置到 `%USERPROFILE%\Runvoke-backup-<时间>`，并把 `projects.json` 迁移到原生配置目录。
+- 迁移安装器会等待 Tauri 进程退出，避免卸载时文件被占用。

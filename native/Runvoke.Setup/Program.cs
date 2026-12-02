@@ -38,6 +38,7 @@ internal static class Program
             {
                 start.ArgumentList.Add(argument);
             }
+            if (HasResource("migrate.flag")) start.ArgumentList.Add("-RemoveTauri");
 
             using var process = Process.Start(start)
                 ?? throw new InvalidOperationException("无法启动安装脚本。");
@@ -71,6 +72,10 @@ internal static class Program
         using var target = File.Create(Path.Combine(directory, name));
         source.CopyTo(target);
     }
+
+    private static bool HasResource(string name) =>
+        Assembly.GetExecutingAssembly().GetManifestResourceNames()
+            .Any(value => value.EndsWith("." + name, StringComparison.OrdinalIgnoreCase));
 
     private static void ShowError(string message) =>
         MessageBox(IntPtr.Zero, message, "Runvoke 安装", 0x00000010);

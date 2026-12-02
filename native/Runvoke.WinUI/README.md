@@ -26,9 +26,11 @@ dotnet build native/Runvoke.WinUI/Runvoke.WinUI.csproj -c Debug -p:Platform=x64
 
 原生预览通过 `native-v<版本>` 标签触发 `.github/workflows/release-native.yml`，预览标签使用 `-dev.N` 后缀，构建 x64 MSIX 并发布到 OSS 的 `latest-native-prerelease.json`，不会影响现有 Tauri 更新。
 
-- `Runvoke.WinUI.csproj` 的 `<Version>` 必须与标签一致，例如 `0.2.0-dev.2`。
-- `<AssemblyVersion>` 与 `Package.appxmanifest` 的 `Identity Version` 使用四段数字，例如 `0.2.0.2`。
+- `Runvoke.WinUI.csproj` 的 `<Version>` 必须与标签一致，例如 `0.2.0-dev.3`。
+- `<AssemblyVersion>` 与 `Package.appxmanifest` 的 `Identity Version` 使用四段数字，例如 `0.2.0.3`。
 - 预览版占用下一个补丁号的构建位，后续原生稳定版需要使用更高的补丁号，避免 MSIX 无法升级。
 - 工作流需要 `NATIVE_SIGNING_PFX_BASE64` 与 `NATIVE_SIGNING_PFX_PASSWORD` 两个 Secret 保存签名证书。
 - 发布同时生成 `Runvoke-Setup_<版本>.exe`：引导器会信任证书、安装 Windows App Runtime 与 MSIX，首次安装不再依赖 App Installer。
 - 引导器要求系统已安装 .NET 8 运行时，缺失时会提示下载；应用内更新直接调用 `Add-AppxPackage` 并自动重启。
+- `migration-v<版本>` 标签会额外生成 `Runvoke-Migrate_<版本>.exe`，用 Tauri minisign 签名并写入 Tauri 的 `latest-prerelease.json`。迁移包会自动卸载 Tauri、迁移 `projects.json` 并安装原生版。
+- 安装器会自动移除本机的开发模式 MSIX 注册，再进行签名版本安装。

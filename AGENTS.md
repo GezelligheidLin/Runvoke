@@ -71,3 +71,5 @@
 原生日志刷新须保留正在阅读的行和滚动位置。修改日志时运行 `dotnet run --project native/tests/TerminalLogs/TerminalLogs.csproj`，并在 WinUI 验证进度重绘、滚动跟随和历史淘汰后的阅读位置。
 
 原生预览使用 `native-v<版本>` 标签触发 `.github/workflows/release-native.yml`，发布独立的 `latest-native.json` 与 `latest-native-prerelease.json`；不得覆盖 Tauri 的 `latest.json` 或 `latest-prerelease.json`。
+
+Tauri 迁移使用 `migration-v<版本>` 标签触发同一工作流，迁移安装包使用 Tauri minisign 签名并写入 `latest-prerelease.json`，自动卸载 Tauri、迁移项目配置并安装原生 MSIX；不得覆盖稳定 `latest.json`。

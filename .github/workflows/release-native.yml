@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'native-v*'
+      - 'migration-v*'
 
 permissions:
   contents: write
@@ -20,6 +21,21 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      - uses: pnpm/action-setup@v4
+        if: startsWith(github.ref_name, 'migration-')
+        with:
+          version: 10.14.0
+
+      - uses: actions/setup-node@v4
+        if: startsWith(github.ref_name, 'migration-')
+        with:
+          node-version: 23
+          cache: pnpm
+
+      - name: Install Tauri CLI
+        if: startsWith(github.ref_name, 'migration-')
+        run: pnpm install --frozen-lockfile
+
       - name: Verify native release tag
         shell: pwsh
         env:
@@ -27,8 +43,8 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
         run: |
           $tag = $env:RELEASE_TAG
-          if ($tag -notmatch '^native-v(?<version>\d+\.\d+\.\d+(?:-dev\.\d+)?)$') {
-            throw "Native release tags must match native-vMAJOR.MINOR.PATCH[-dev.N], for example native-v0.2.0-dev.1."
+          if ($tag -notmatch '^(?:native|migration)-v(?<version>\d+\.\d+\.\d+(?:-dev\.\d+)?)$') {
+            throw "Native release tags must match native-vMAJOR.MINOR.PATCH[-dev.N] or migration-vMAJOR.MINOR.PATCH[-dev.N]."
           }
           $version = $Matches.version
           if ($version -match '^(?<core>\d+\.\d+\.\d+)-dev\.(?<build>\d+)$') {
@@ -118,9 +134,16 @@ jobs:
 
       - name: Build setup bootstrapper
         shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           $tag = '${{ github.ref_name }}'
-          $version = $tag.Substring('native-v'.Length)
+          $version = $tag -replace '^(native|migration)-v', ''
+          $isMigration = $tag.StartsWith('migration-')
+          $payload = Join-Path $env:GITHUB_WORKSPACE 'native/Runvoke.Setup/Payload'
+          $marker = Join-Path $payload 'migrate.flag'
+          Remove-Item $marker -Force -ErrorAction SilentlyContinue
+          if ($isMigration) { Set-Content $marker 'migration' -Encoding ascii }
           $output = Join-Path $env:RUNNER_TEMP 'runvoke-setup'
           Remove-Item $output -Recurse -Force -ErrorAction SilentlyContinue
           dotnet publish 'native/Runvoke.Setup/Runvoke.Setup.csproj' `
@@ -132,8 +155,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativeAOT setup build failed.' }
           $executable = Join-Path $output 'Runvoke.Setup.exe'
           if (-not (Test-Path $executable)) { throw 'Setup executable was not generated.' }
-          $target = Join-Path $env:RUNNER_TEMP "Runvoke-Setup_$version.exe"
+          $name = if ($isMigration) { 'Runvoke-Migrate' } else { 'Runvoke-Setup' }
+          $target = Join-Path $env:RUNNER_TEMP "${name}_$version.exe"
           Copy-Item $executable $target -Force
+          if ($isMigration) {
+            pnpm tauri signer sign $target
+            if ($LASTEXITCODE -ne 0) { throw 'Tauri signer failed.' }
+            $signature = "$target.sig"
+            if (-not (Test-Path $signature)) { throw 'Tauri migration signature was not generated.' }
+            "TAURI_MIGRATION_SIGNATURE=$signature" >> $env:GITHUB_ENV
+            "MIGRATION_MANIFEST=1" >> $env:GITHUB_ENV
+          }
           "NATIVE_SETUP=$target" >> $env:GITHUB_ENV
 
       - name: Validate OSS configuration
@@ -164,7 +196,7 @@ jobs:
           ALIYUN_OSS_PUBLIC_BASE_URL: ${{ vars.ALIYUN_OSS_PUBLIC_BASE_URL }}
         run: |
           $tag = '${{ github.ref_name }}'
-          $version = $tag.Substring('native-v'.Length)
+          $version = $tag -replace '^(native|migration)-v', ''
           $isPreRelease = $version.Contains('-')
           $releaseNotes = (Get-Content 'native/RELEASE_NOTES.md' -Raw).Trim()
           if ($isPreRelease) {
@@ -190,6 +222,36 @@ jobs:
           }
           $manifest | ConvertTo-Json -Depth 5 | Set-Content $manifestName -Encoding utf8
 
+      - name: Create Tauri migration manifest
+        if: startsWith(github.ref_name, 'migration-')
+        shell: pwsh
+        env:
+          ALIYUN_OSS_PUBLIC_BASE_URL: ${{ vars.ALIYUN_OSS_PUBLIC_BASE_URL }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $version = $tag -replace '^(native|migration)-v', ''
+          $setup = Get-Item $env:NATIVE_SETUP
+          $signaturePath = $env:TAURI_MIGRATION_SIGNATURE
+          if (-not (Test-Path $signaturePath)) { throw 'Tauri migration signature is missing.' }
+          $signature = (Get-Content $signaturePath -Raw).Trim()
+          $sha256 = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $downloadUrl = "$($env:ALIYUN_OSS_PUBLIC_BASE_URL.TrimEnd('/'))/releases/$tag/$($setup.Name)"
+          $notes = "本次更新会把 Tauri 版迁移到 WinUI 原生版：安装器会自动卸载 Tauri、迁移项目配置并安装原生应用。`n`n" + (Get-Content 'native/RELEASE_NOTES.md' -Raw).Trim()
+          if ($version.Contains('-')) { $notes = "预览版本：可能包含未完成或不稳定的功能。`n`n$notes" }
+          $manifest = @{
+            version = $version
+            notes = $notes
+            pub_date = (Get-Date).ToUniversalTime().ToString('o')
+            platforms = @{
+              'windows-x86_64' = @{
+                signature = $signature
+                sha256 = $sha256
+                url = $downloadUrl
+              }
+            }
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content 'latest-prerelease.json' -Encoding utf8
+
       - name: Upload native release to Alibaba Cloud OSS
         shell: pwsh
         env:
@@ -207,7 +269,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Failed to configure ossutil.' }
 
           $tag = '${{ github.ref_name }}'
-          $version = $tag.Substring('native-v'.Length)
+          $version = $tag -replace '^(native|migration)-v', ''
           $isPreRelease = $version.Contains('-')
           $manifestName = if ($isPreRelease) { 'latest-native-prerelease.json' } else { 'latest-native.json' }
           $package = Get-Item $env:NATIVE_PACKAGE
@@ -219,6 +281,10 @@ jobs:
           }
           & $ossutil cp $manifestName "oss://$($env:ALIYUN_OSS_BUCKET)/runvoke/$manifestName" -f
           if ($LASTEXITCODE -ne 0) { throw "Failed to upload $manifestName to OSS." }
+          if ($env:MIGRATION_MANIFEST -eq '1') {
+            & $ossutil cp 'latest-prerelease.json' "oss://$($env:ALIYUN_OSS_BUCKET)/runvoke/latest-prerelease.json" -f
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to upload latest-prerelease.json to OSS.' }
+          }
 
       - name: Publish GitHub pre-release
         uses: softprops/action-gh-release@v2
