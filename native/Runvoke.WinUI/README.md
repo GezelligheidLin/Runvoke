@@ -26,8 +26,8 @@ dotnet build native/Runvoke.WinUI/Runvoke.WinUI.csproj -c Debug -p:Platform=x64
 
 原生预览通过 `native-v<版本>` 标签触发 `.github/workflows/release-native.yml`，预览标签使用 `-dev.N` 后缀，构建 x64 MSIX 并发布到 OSS 的 `latest-native-prerelease.json`，不会影响现有 Tauri 更新。
 
-- `Runvoke.WinUI.csproj` 的 `<Version>` 必须与标签一致，例如 `0.2.0-dev.3`。
-- `<AssemblyVersion>` 与 `Package.appxmanifest` 的 `Identity Version` 使用四段数字，例如 `0.2.0.3`。
+- `Runvoke.WinUI.csproj` 的 `<Version>` 必须与标签一致，例如 `0.2.0-dev.4`。
+- `<AssemblyVersion>` 与 `Package.appxmanifest` 的 `Identity Version` 使用四段数字，例如 `0.2.0.4`。
 - 预览版占用下一个补丁号的构建位，后续原生稳定版需要使用更高的补丁号，避免 MSIX 无法升级。
 - 工作流需要 `NATIVE_SIGNING_PFX_BASE64` 与 `NATIVE_SIGNING_PFX_PASSWORD` 两个 Secret 保存签名证书。
 - 发布同时生成 `Runvoke-Setup_<版本>.exe`：引导器会信任证书、安装 Windows App Runtime 与 MSIX，首次安装不再依赖 App Installer。

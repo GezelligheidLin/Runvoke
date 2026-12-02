@@ -93,6 +93,23 @@ try {
     } else {
         Write-Log '签名证书已受信任。'
     }
+    $rootTrusted = Get-ChildItem Cert:\CurrentUser\Root -ErrorAction SilentlyContinue |
+        Where-Object Thumbprint -eq $certificateObject.Thumbprint
+    if (-not $rootTrusted) {
+        Import-Certificate -FilePath $Certificate -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+        Write-Log '已将签名证书加入当前用户受信任根。'
+    }
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        foreach ($store in @('Cert:\LocalMachine\TrustedPeople', 'Cert:\LocalMachine\Root')) {
+            $installed = Get-ChildItem $store -ErrorAction SilentlyContinue |
+                Where-Object Thumbprint -eq $certificateObject.Thumbprint
+            if (-not $installed) {
+                Import-Certificate -FilePath $Certificate -CertStoreLocation $store | Out-Null
+                Write-Log "已信任签名证书到 $store。"
+            }
+        }
+    }
 
     Write-Log '检查 .NET 8 运行时…'
     $coreRoot = Join-Path $env:ProgramFiles 'dotnet\shared\Microsoft.NETCore.App'

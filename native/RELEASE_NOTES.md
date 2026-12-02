@@ -1,24 +1,23 @@
 ## 预览版说明
 
-这是 WinUI 3 + C# 原生客户端的第三个预览版本，现有 Tauri 客户端仍作为稳定基线。
+这是 WinUI 3 + C# 原生客户端的第四个预览版本，现有 Tauri 客户端仍作为稳定基线。
 
-- 开启预览更新的 Tauri 用户会收到迁移更新：安装器会自动卸载 Tauri 版、备份并迁移项目配置、安装原生版。
-- Tauri 稳定通道不受影响；本次迁移只写入 `latest-prerelease.json`。
+- 修复自签名证书未加入受信任根证书导致安装失败（`0x800B0109`）的问题。安装器现在会同时信任 `TrustedPeople` 和 `CurrentUser\Root`。
+- 使用 dev.3 迁移失败的用户，可重新运行 dev.4 迁移安装器；Tauri 版已卸载的机器会直接安装原生版，项目配置已备份到 `%USERPROFILE%\Runvoke-backup-<时间>`。
+- 开启预览更新的 Tauri 用户会收到迁移更新：自动卸载 Tauri、迁移项目配置并安装原生版。
 - 首次安装或迁移后仍需要 .NET 8 运行时；缺失时安装器会提示并打开下载页面。
-- 如果本机还注册着 Visual Studio 开发模式包，安装器会自动移除旧注册后再安装签名版本。
 
 ## 新增功能
 
-- 新增 Tauri → WinUI 原生迁移桥接：迁移安装包通过 Tauri 更新器下载，自动完成卸载、配置迁移和原生安装。
-- 引导安装器自动识别并处理开发模式包，不再需要手动执行 `Remove-AppxPackage`。
-- 迁移安装包使用 Tauri minisign 签名，Tauri 更新器可正常校验。
+- Tauri → WinUI 原生迁移桥接，迁移包使用 Tauri minisign 签名。
+- 引导安装器自动移除开发模式 MSIX 注册，并自动导入签名证书到当前用户根证书存储。
 
 ## 问题修复
 
-- 修复开发模式 MSIX 与签名 MSIX 冲突（`0x80073CFB`）时需要手动卸载的问题。
-- 修复 Tauri 版与原生版并存时更新链路需要人工判断安装方式的问题。
+- 修复其他用户机器上安装原生 MSIX 时报 `0x800B0109`（根证书不受信任）的问题。
+- 修复证书只导入 `TrustedPeople` 时仍然无法完成签名链验证的问题。
 
 ## 体验优化
 
-- 迁移前自动备份 Tauri 配置到 `%USERPROFILE%\Runvoke-backup-<时间>`，并把 `projects.json` 迁移到原生配置目录。
-- 迁移安装器会等待 Tauri 进程退出，避免卸载时文件被占用。
+- 迁移前自动备份 Tauri 配置，并迁移 `projects.json` 到原生配置目录。
+- 安装失败日志继续写入 `%TEMP%\Runvoke\setup.log`。
