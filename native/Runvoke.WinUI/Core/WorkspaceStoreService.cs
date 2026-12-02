@@ -52,9 +52,10 @@ public sealed class WorkspaceStoreService
             if (legacy is not null)
             {
                 File.Copy(legacy, StorePath, true);
-                await using var migratedStream = File.OpenRead(StorePath);
-                var migrated = await JsonSerializer.DeserializeAsync<WorkspaceStore>(migratedStream, JsonOptions, cancellationToken)
-                    ?? CreateDefault();
+                WorkspaceStore migrated;
+                await using (var migratedStream = File.OpenRead(StorePath))
+                    migrated = await JsonSerializer.DeserializeAsync<WorkspaceStore>(migratedStream, JsonOptions, cancellationToken)
+                        ?? CreateDefault();
                 Normalize(migrated);
                 await SaveAsync(migrated, cancellationToken);
                 return migrated;

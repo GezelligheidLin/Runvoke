@@ -31,6 +31,7 @@ public sealed partial class NotificationWindow : Window
     public NotificationWindow()
     {
         InitializeComponent();
+        Runvoke.WinUI.Controls.HandCursor.Attach(Root);
         Closed += (_, _) =>
         {
             DisposeTimers();
@@ -268,5 +269,17 @@ public sealed partial class NotificationWindow : Window
         _timers.Clear();
     }
 
-    public sealed record NotificationItem(string Id, string Title, string Message);
+    public sealed class NotificationItem
+    {
+        public NotificationItem(string id, string title, string message)
+        {
+            Id = id;
+            Title = title;
+            Message = message;
+        }
+
+        public string Id { get; set; }
+        public string Title { get; set; }
+        public string Message { get; set; }
+    }
 }

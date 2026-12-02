@@ -1,4 +1,4 @@
-using System.Net.Http.Json;
+using System.Reflection;
 using System.Text.Json;
 using System.Security.Cryptography;
 using System.IO.Compression;
@@ -11,8 +11,8 @@ public sealed record UpdateDownloadProgress(long Received, long? Total);
 
 public sealed class UpdateService
 {
-    private const string StableEndpoint = "https://runvoke-updates.oss-cn-shanghai.aliyuncs.com/runvoke/latest.json";
-    private const string PreviewEndpoint = "https://runvoke-updates.oss-cn-shanghai.aliyuncs.com/runvoke/latest-prerelease.json";
+    private const string StableEndpoint = "https://runvoke-updates.oss-cn-shanghai.aliyuncs.com/runvoke/latest-native.json";
+    private const string PreviewEndpoint = "https://runvoke-updates.oss-cn-shanghai.aliyuncs.com/runvoke/latest-native-prerelease.json";
     private const string AllowedDownloadHost = "runvoke-updates.oss-cn-shanghai.aliyuncs.com";
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(15) };
 
@@ -28,8 +28,11 @@ public sealed class UpdateService
 
     private static async Task<UpdateInfo?> CheckEndpointAsync(string endpoint, bool preview, CancellationToken cancellationToken)
     {
-        using var document = await Client.GetFromJsonAsync<JsonDocument>(endpoint, cancellationToken)
-            ?? throw new InvalidOperationException("更新清单为空。");
+        using var response = await Client.GetAsync(endpoint, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent) return null;
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
         var root = document.RootElement;
         var version = root.TryGetProperty("version", out var versionValue) ? versionValue.GetString() : null;
         if (string.IsNullOrWhiteSpace(version)) throw new InvalidOperationException("更新清单缺少版本号。");
@@ -94,7 +97,20 @@ public sealed class UpdateService
         return 0;
     }
 
-    public static string CurrentVersion => typeof(UpdateService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    public static string CurrentVersion
+    {
+        get
+        {
+            var informational = typeof(UpdateService).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(informational))
+            {
+                var metadata = informational.IndexOf('+');
+                return (metadata >= 0 ? informational[..metadata] : informational).Trim();
+            }
+            return typeof(UpdateService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        }
+    }
 
     public Task<string> DownloadAndPrepareAsync(UpdateInfo update, CancellationToken cancellationToken = default) =>
         DownloadAndPrepareAsync(update, null, cancellationToken);

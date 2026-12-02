@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 
 namespace Runvoke.WinUI.Core;
@@ -16,7 +15,10 @@ internal sealed class TerminalLogParser
     private const string TruncationMarker = "… [单条日志过长，已截断]";
 
     private readonly List<Cell> _cells = [];
-    private readonly StringBuilder _csi = new();
+    private char _highSurrogate;
+    private int _parameter;
+    private bool _firstParameter;
+    private bool _ignoreCsi;
     private ParserState _state;
     private int _cursor;
     private int _textBytes;
@@ -37,6 +39,8 @@ internal sealed class TerminalLogParser
 
     public IReadOnlyList<TerminalLogUpdate> Finish()
     {
+        if (_highSurrogate != 0) Write(Rune.ReplacementChar);
+        _highSurrogate = default;
         _state = ParserState.Normal;
         var updates = new List<TerminalLogUpdate>();
         if (_cells.Count > 0 || _truncated || _published) Complete(updates);
@@ -45,31 +49,60 @@ internal sealed class TerminalLogParser
 
     private void Consume(char character, List<TerminalLogUpdate> updates)
     {
-        switch (_state)
+        if (_highSurrogate != 0)
         {
-            case ParserState.Escape:
-                if (character == '[') { _state = ParserState.Csi; _csi.Clear(); }
-                else if (character == ']') _state = ParserState.Osc;
-                else _state = ParserState.Normal;
-                return;
-            case ParserState.Csi:
-                _csi.Append(character);
-                if (character is >= '@' and <= '~')
-                {
-                    DispatchCsi(character);
-                    _state = ParserState.Normal;
-                }
-                return;
-            case ParserState.Osc:
-                if (character == '\a') _state = ParserState.Normal;
-                else if (character == '\u001b') _state = ParserState.OscEscape;
-                return;
-            case ParserState.OscEscape:
-                _state = character == '\\' ? ParserState.Normal : ParserState.Osc;
-                return;
+            var paired = Rune.TryCreate(_highSurrogate, character, out var scalar);
+            _highSurrogate = default;
+            Write(paired ? scalar : Rune.ReplacementChar);
+            if (paired) return;
         }
-
-        if (character == '\u001b') { _state = ParserState.Escape; return; }
+        if (character is '\x18' or '\x1a') { _state = ParserState.Normal; return; }
+        if (_state == ParserState.ControlString)
+        {
+            if (character == '\x1b') _state = ParserState.Escape;
+            else if (character == '\a' && _osc) _state = ParserState.Normal;
+            return;
+        }
+        if (character == '\x1b') { _state = ParserState.Escape; return; }
+        if (_state == ParserState.Escape && character >= ' ')
+        {
+            switch (character)
+            {
+                case '[':
+                    _parameter = 0;
+                    _firstParameter = true;
+                    _ignoreCsi = false;
+                    _state = ParserState.Csi;
+                    break;
+                case ']' or 'P' or 'X' or '^' or '_':
+                    _osc = character == ']';
+                    _state = ParserState.ControlString;
+                    break;
+                case >= ' ' and <= '/': _state = ParserState.EscapeIntermediate; break;
+                default: _state = ParserState.Normal; break;
+            }
+            return;
+        }
+        if (_state == ParserState.EscapeIntermediate && character >= ' ')
+        {
+            if (character >= '0') _state = ParserState.Normal;
+            return;
+        }
+        if (_state == ParserState.Csi && character >= ' ')
+        {
+            if (character is >= '@' and <= '~')
+            {
+                if (!_ignoreCsi) DispatchCsi(character, _parameter);
+                _state = ParserState.Normal;
+            }
+            else if (character is >= '0' and <= '9')
+            {
+                if (_firstParameter) _parameter = Math.Min(ushort.MaxValue, _parameter * 10 + character - '0');
+            }
+            else if (character is ';' or ':') _firstParameter = false;
+            else _ignoreCsi = true;
+            return;
+        }
         switch (character)
         {
             case '\r': _cursor = 0; _pendingCr = true; return;
@@ -81,17 +114,16 @@ internal sealed class TerminalLogParser
                 return;
             case '\v':
             case '\f': Complete(updates); return;
-            default: Write(character); return;
+            default:
+                if (char.IsControl(character)) return;
+                if (char.IsHighSurrogate(character)) _highSurrogate = character;
+                else Write(Rune.TryCreate(character, out var rune) ? rune : Rune.ReplacementChar);
+                return;
         }
     }
 
-    private void DispatchCsi(char action)
+    private void DispatchCsi(char action, int parameter)
     {
-        var parameters = _csi.ToString()[..^1]
-            .Split(';', StringSplitOptions.None)
-            .Select(value => int.TryParse(value, out var parsed) ? parsed : 0)
-            .ToArray();
-        var parameter = parameters.FirstOrDefault();
         var distance = Math.Max(1, parameter);
         switch (action)
         {
@@ -104,21 +136,22 @@ internal sealed class TerminalLogParser
         }
     }
 
-    private void Write(char character)
+    private void Write(Rune character)
     {
         if (_pendingCr) { _rewritten = true; _pendingCr = false; }
-        var width = UnicodeWidth(character);
+        var width = TerminalColumns.Width(character);
         _dirty = true;
         if (width == 0)
         {
             for (var index = Math.Min(_cursor, _cells.Count) - 1; index >= 0; index--)
             {
                 if (_cells[index].Continuation) continue;
-                if (_cells[index].Glyph is not null && _textBytes + Utf8Bytes(character) <= MaxTextBytes)
+                if (_cells[index].Glyph is null) break;
+                if (_textBytes + character.Utf8SequenceLength <= MaxTextBytes)
                 {
                     var cell = _cells[index];
                     _cells[index] = cell with { Glyph = cell.Glyph + character };
-                    _textBytes += Utf8Bytes(character);
+                    _textBytes += character.Utf8SequenceLength;
                 }
                 else _truncated = true;
                 break;
@@ -129,18 +162,19 @@ internal sealed class TerminalLogParser
         if (_cursor + width > MaxColumns) { _truncated = true; _cursor = MaxColumns; return; }
         while (_cells.Count < _cursor + width) _cells.Add(Cell.Blank());
         for (var column = _cursor; column < _cursor + width; column++) ClearCell(column);
-        if (_textBytes + Utf8Bytes(character) > MaxTextBytes) { _truncated = true; return; }
+        if (_textBytes + character.Utf8SequenceLength > MaxTextBytes) { _truncated = true; return; }
         _cells[_cursor] = new Cell(character.ToString(), width, false);
         for (var column = _cursor + 1; column < _cursor + width; column++)
             _cells[column] = new Cell(string.Empty, 0, true);
-        _textBytes += Utf8Bytes(character);
+        _textBytes += character.Utf8SequenceLength;
         _cursor += width;
     }
 
     private void ClearCell(int column)
     {
         if (column >= _cells.Count) return;
-        var start = _cells[column].Continuation ? column - 1 : column;
+        var start = column;
+        while (start > 0 && _cells[start].Continuation) start--;
         if (start < 0 || start >= _cells.Count) return;
         var cell = _cells[start];
         if (cell.Glyph is not null) _textBytes = Math.Max(0, _textBytes - Encoding.UTF8.GetByteCount(cell.Glyph));
@@ -201,16 +235,23 @@ internal sealed class TerminalLogParser
         return _truncated ? message + TruncationMarker : message;
     }
 
-    private static int UnicodeWidth(char character)
+    // Match the product's UTF-8 byte cap even for multi-column and combining text.
+    internal static string LimitMessage(string message)
     {
-        if (CharUnicodeInfo.GetUnicodeCategory(character) is UnicodeCategory.Control or UnicodeCategory.NonSpacingMark) return 0;
-        var code = (int)character;
-        return code >= 0x1100 && (code <= 0x115f || code is >= 0x2e80 and <= 0xa4cf or >= 0xac00 and <= 0xd7a3 or >= 0xf900 and <= 0xfaff or >= 0xfe10 and <= 0xfe6f or >= 0xff00 and <= 0xff60 or >= 0xffe0 and <= 0xffe6) ? 2 : 1;
+        if (message.Length <= MaxColumns / 3 || Encoding.UTF8.GetByteCount(message) <= MaxColumns)
+            return message;
+        int bytes = 0, chars = 0;
+        foreach (var scalar in message.EnumerateRunes())
+        {
+            bytes += scalar.Utf8SequenceLength;
+            if (bytes > MaxColumns) break;
+            chars += scalar.Utf16SequenceLength;
+        }
+        return message[..chars] + TruncationMarker;
     }
 
-    private static int Utf8Bytes(char character) => Encoding.UTF8.GetByteCount(character.ToString());
-
-    private enum ParserState { Normal, Escape, Csi, Osc, OscEscape }
+    private bool _osc;
+    private enum ParserState { Normal, Escape, EscapeIntermediate, Csi, ControlString }
 
     private readonly record struct Cell(string? Glyph, int Width, bool Continuation)
     {

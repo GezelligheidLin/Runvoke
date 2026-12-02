@@ -22,6 +22,7 @@ public sealed class TrayService : IDisposable
     private readonly Action _exit;
     private readonly WndProc _wndProc;
     private IntPtr _originalWndProc;
+    private IntPtr _icon;
 
     public TrayService(IntPtr windowHandle, Action activate, Func<Task> stopAll, Action exit)
     {
@@ -30,7 +31,16 @@ public sealed class TrayService : IDisposable
         _stopAll = stopAll;
         _exit = exit;
         _wndProc = WindowProc;
+        _icon = LoadAppIcon();
         _originalWndProc = SetWindowLongPtr(_windowHandle, -4, Marshal.GetFunctionPointerForDelegate(_wndProc));
+    }
+
+    private IntPtr LoadAppIcon()
+    {
+        var candidate = Path.Combine(AppContext.BaseDirectory, "Assets", "Runvoke.ico");
+        return File.Exists(candidate)
+            ? LoadImage(IntPtr.Zero, candidate, 1, 32, 32, 0x10)
+            : IntPtr.Zero;
     }
 
     public void SetVisible(bool visible)
@@ -48,7 +58,7 @@ public sealed class TrayService : IDisposable
         Uid = 1,
         UFlags = NifMessage | NifIcon | NifTip,
         UCallbackMessage = WmTray,
-        HIcon = LoadIcon(IntPtr.Zero, (IntPtr)32512),
+        HIcon = _icon != IntPtr.Zero ? _icon : LoadIcon(IntPtr.Zero, (IntPtr)32512),
         SzTip = "Runvoke",
     };
 
@@ -82,6 +92,11 @@ public sealed class TrayService : IDisposable
     public void Dispose()
     {
         SetVisible(false);
+        if (_icon != IntPtr.Zero)
+        {
+            DestroyIcon(_icon);
+            _icon = IntPtr.Zero;
+        }
         if (_originalWndProc != IntPtr.Zero)
         {
             SetWindowLongPtr(_windowHandle, -4, _originalWndProc);
@@ -91,6 +106,8 @@ public sealed class TrayService : IDisposable
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIcon(uint message, ref NotifyIconData data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadIcon(IntPtr instance, IntPtr icon);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImage(IntPtr instance, string name, uint type, int cx, int cy, uint load);
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreatePopupMenu();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool DestroyMenu(IntPtr menu);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool AppendMenu(IntPtr menu, uint flags, UIntPtr id, string? text);

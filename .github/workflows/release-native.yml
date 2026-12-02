@@ -1,0 +1,202 @@
+name: Release Native
+
+on:
+  push:
+    tags:
+      - 'native-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Verify native release tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          if ($tag -notmatch '^native-v(?<version>\d+\.\d+\.\d+(?:-(?:dev|alpha|beta|rc)\.\d+)?)$') {
+            throw "Native release tags must match native-vMAJOR.MINOR.PATCH[-dev.N], for example native-v0.1.20-dev.1."
+          }
+          $version = $Matches.version
+          if ($version -match '^(?<core>\d+\.\d+\.\d+)-(?:dev|alpha|beta|rc)\.(?<build>\d+)$') {
+            $identity = "$($Matches.core).$($Matches.build)"
+          } else {
+            $identity = "$version.0"
+          }
+
+          $project = Get-Content 'native/Runvoke.WinUI/Runvoke.WinUI.csproj' -Raw
+          if ($project -notmatch '<Version>([^<]+)</Version>') { throw 'Native project is missing <Version>.' }
+          if ($Matches[1].Trim() -ne $version) { throw "Tag version $version does not match project <Version> $($Matches[1].Trim())." }
+          if ($project -notmatch '<AssemblyVersion>([^<]+)</AssemblyVersion>') { throw 'Native project is missing <AssemblyVersion>.' }
+          if ($Matches[1].Trim() -ne $identity) { throw "MSIX identity version must be $identity, found $($Matches[1].Trim())." }
+
+          $manifest = Get-Content 'native/Runvoke.WinUI/Package.appxmanifest' -Raw
+          if ($manifest -notmatch '<Identity [^>]*Version="([^"]+)"') { throw 'Package.appxmanifest is missing Identity Version.' }
+          if ($Matches[1] -ne $identity) { throw "Package.appxmanifest Identity Version must be $identity, found $($Matches[1])." }
+
+          $branches = @(git branch -r --contains $env:RELEASE_SHA)
+          $allowed = @('origin/develop', 'origin/feature/winui3-csharp-rewrite')
+          if (-not ($branches | Where-Object { $allowed -contains $_.Trim() })) {
+            throw "$tag must be created from origin/develop or origin/feature/winui3-csharp-rewrite."
+          }
+
+      - name: Import signing certificate
+        shell: pwsh
+        env:
+          NATIVE_SIGNING_PFX_BASE64: ${{ secrets.NATIVE_SIGNING_PFX_BASE64 }}
+          NATIVE_SIGNING_PFX_PASSWORD: ${{ secrets.NATIVE_SIGNING_PFX_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:NATIVE_SIGNING_PFX_BASE64)) { throw 'Missing secret NATIVE_SIGNING_PFX_BASE64.' }
+          if ([string]::IsNullOrWhiteSpace($env:NATIVE_SIGNING_PFX_PASSWORD)) { throw 'Missing secret NATIVE_SIGNING_PFX_PASSWORD.' }
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'runvoke-signing.pfx'
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:NATIVE_SIGNING_PFX_BASE64))
+          $secure = ConvertTo-SecureString $env:NATIVE_SIGNING_PFX_PASSWORD -AsPlainText -Force
+          $certificate = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $secure
+          $manifest = [xml](Get-Content 'native/Runvoke.WinUI/Package.appxmanifest' -Raw)
+          $publisher = $manifest.Package.Identity.Publisher
+          if ($certificate.Subject -ne $publisher) {
+            throw "Signing certificate subject $($certificate.Subject) does not match package Publisher $publisher."
+          }
+          "NATIVE_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+
+      - name: Build signed MSIX package
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) { throw 'MSBuild was not found.' }
+          & $msbuild 'native/Runvoke.WinUI/Runvoke.WinUI.csproj' `
+            -restore `
+            -p:Configuration=Release `
+            -p:Platform=x64 `
+            -p:RuntimeIdentifier=win-x64 `
+            -p:GenerateAppxPackageOnBuild=true `
+            -p:AppxBundle=Never `
+            -p:UapAppxPackageBuildMode=SideloadOnly `
+            -p:AppxPackageSigningEnabled=true `
+            -p:PackageCertificateThumbprint=$env:NATIVE_CERT_THUMBPRINT `
+            -v:m
+          if ($LASTEXITCODE -ne 0) { throw 'MSIX build failed.' }
+
+      - name: Locate signed package
+        shell: pwsh
+        run: |
+          $package = Get-ChildItem 'native/Runvoke.WinUI' -Recurse -Filter 'Runvoke.WinUI_*.msix' |
+            Where-Object { $_.FullName -notmatch '\\Dependencies\\' } |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $package) { throw 'MSIX package was not generated.' }
+          $signature = $env:NATIVE_CERT_THUMBPRINT.ToLowerInvariant()
+          Set-Content "$($package.FullName).sig" $signature -NoNewline -Encoding ascii
+          $certificate = Get-ChildItem "Cert:\CurrentUser\My\$env:NATIVE_CERT_THUMBPRINT"
+          Export-Certificate -Cert $certificate -FilePath (Join-Path $package.DirectoryName 'Runvoke-Signing.cer') -Type CERT | Out-Null
+          "NATIVE_PACKAGE=$($package.FullName)" >> $env:GITHUB_ENV
+          "NATIVE_PACKAGE_DIR=$($package.DirectoryName)" >> $env:GITHUB_ENV
+
+      - name: Validate OSS configuration
+        shell: pwsh
+        env:
+          ALIYUN_OSS_ACCESS_KEY_ID: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+          ALIYUN_OSS_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+          ALIYUN_OSS_BUCKET: ${{ vars.ALIYUN_OSS_BUCKET }}
+          ALIYUN_OSS_ENDPOINT: ${{ vars.ALIYUN_OSS_ENDPOINT }}
+          ALIYUN_OSS_PUBLIC_BASE_URL: ${{ vars.ALIYUN_OSS_PUBLIC_BASE_URL }}
+        run: |
+          $required = @(
+            'ALIYUN_OSS_ACCESS_KEY_ID',
+            'ALIYUN_OSS_ACCESS_KEY_SECRET',
+            'ALIYUN_OSS_BUCKET',
+            'ALIYUN_OSS_ENDPOINT',
+            'ALIYUN_OSS_PUBLIC_BASE_URL'
+          )
+          foreach ($name in $required) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Missing GitHub Actions Secret or Variable: $name"
+            }
+          }
+
+      - name: Create native update manifest
+        shell: pwsh
+        env:
+          ALIYUN_OSS_PUBLIC_BASE_URL: ${{ vars.ALIYUN_OSS_PUBLIC_BASE_URL }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $version = $tag.Substring('native-v'.Length)
+          $isPreRelease = $version.Contains('-')
+          $releaseNotes = (Get-Content 'native/RELEASE_NOTES.md' -Raw).Trim()
+          if ($isPreRelease) {
+            $releaseNotes = "预览版本：可能包含未完成或不稳定的功能，建议仅用于体验新功能。`n`n$releaseNotes"
+          }
+          $package = Get-Item $env:NATIVE_PACKAGE
+          $signature = Get-Content "$($package.FullName).sig" -Raw
+          $sha256 = (Get-FileHash $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $downloadUrl = "$($env:ALIYUN_OSS_PUBLIC_BASE_URL.TrimEnd('/'))/releases/$tag/$($package.Name)"
+          $manifestName = if ($isPreRelease) { 'latest-native-prerelease.json' } else { 'latest-native.json' }
+          $manifest = @{
+            version = $version
+            notes = $releaseNotes
+            sha256 = $sha256
+            pub_date = (Get-Date).ToUniversalTime().ToString('o')
+            platforms = @{
+              'windows-x86_64' = @{
+                signature = $signature.Trim()
+                sha256 = $sha256
+                url = $downloadUrl
+              }
+            }
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content $manifestName -Encoding utf8
+
+      - name: Upload native release to Alibaba Cloud OSS
+        shell: pwsh
+        env:
+          ALIYUN_OSS_ACCESS_KEY_ID: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+          ALIYUN_OSS_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+          ALIYUN_OSS_BUCKET: ${{ vars.ALIYUN_OSS_BUCKET }}
+          ALIYUN_OSS_ENDPOINT: ${{ vars.ALIYUN_OSS_ENDPOINT }}
+        run: |
+          $ossutilRoot = Join-Path $env:RUNNER_TEMP 'ossutil-v1.7.19'
+          $ossutilArchive = "$ossutilRoot.zip"
+          Invoke-WebRequest -Uri 'https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil-v1.7.19-windows-amd64.zip' -OutFile $ossutilArchive
+          Expand-Archive -Path $ossutilArchive -DestinationPath $ossutilRoot -Force
+          $ossutil = Join-Path $ossutilRoot 'ossutil-v1.7.19-windows-amd64/ossutil64.exe'
+          & $ossutil config -e $env:ALIYUN_OSS_ENDPOINT -i $env:ALIYUN_OSS_ACCESS_KEY_ID -k $env:ALIYUN_OSS_ACCESS_KEY_SECRET -L CH
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to configure ossutil.' }
+
+          $tag = '${{ github.ref_name }}'
+          $version = $tag.Substring('native-v'.Length)
+          $isPreRelease = $version.Contains('-')
+          $manifestName = if ($isPreRelease) { 'latest-native-prerelease.json' } else { 'latest-native.json' }
+          $package = Get-Item $env:NATIVE_PACKAGE
+          $releasePath = "oss://$($env:ALIYUN_OSS_BUCKET)/runvoke/releases/$tag"
+          foreach ($asset in @($package.FullName, "$($package.FullName).sig", (Join-Path $package.DirectoryName 'Runvoke-Signing.cer'))) {
+            $destination = "$releasePath/$([System.IO.Path]::GetFileName($asset))"
+            & $ossutil cp $asset $destination -f
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload $([System.IO.Path]::GetFileName($asset)) to OSS." }
+          }
+          & $ossutil cp $manifestName "oss://$($env:ALIYUN_OSS_BUCKET)/runvoke/$manifestName" -f
+          if ($LASTEXITCODE -ne 0) { throw "Failed to upload $manifestName to OSS." }
+
+      - name: Publish GitHub pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Runvoke ${{ github.ref_name }} (WinUI 原生)
+          body_path: native/RELEASE_NOTES.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            ${{ env.NATIVE_PACKAGE }}
+            ${{ env.NATIVE_PACKAGE }}.sig
+            ${{ env.NATIVE_PACKAGE_DIR }}/Runvoke-Signing.cer

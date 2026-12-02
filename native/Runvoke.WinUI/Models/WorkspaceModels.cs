@@ -24,6 +24,69 @@ public sealed class ProjectTask
         RuntimeStateText.StartsWith("停止中", StringComparison.Ordinal)
         ? "停止"
         : "启动";
+    [JsonIgnore]
+    public string KindLabel => Mode == "once" ? "一次" : "常驻";
+    [JsonIgnore]
+    public string ActiveStateText { get; set; } = string.Empty;
+    [JsonIgnore]
+    public Microsoft.UI.Xaml.Visibility ActiveVisibility => ActiveStateText.Length > 0 ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    [JsonIgnore]
+    public Microsoft.UI.Xaml.Visibility IdleVisibility => ActiveStateText.Length > 0 ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+    [JsonIgnore]
+    public Microsoft.UI.Xaml.Visibility RunningDotVisibility => ActiveStateText == "运行中" ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    [JsonIgnore]
+    public Microsoft.UI.Xaml.Visibility PendingDotVisibility => ActiveStateText.Length > 0 && ActiveStateText != "运行中" ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    [JsonIgnore]
+    public string ActionHint => ActiveStateText.Length > 0 ? $"停止「{Name}」" : $"启动「{Name}」";
+}
+
+public sealed class SidebarRow : System.ComponentModel.INotifyPropertyChanged
+{
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+    private bool _isSelected;
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (_isSelected == value) return;
+            _isSelected = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(SelectedOpacity)));
+        }
+    }
+
+    public double SelectedOpacity => _isSelected ? 1 : 0;
+
+    public void RaiseAll() => PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(string.Empty));
+
+    private static Microsoft.UI.Xaml.Visibility Show(bool value) => value ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+
+    public bool IsHeader { get; set; }
+    public ProjectGroup? Group { get; set; }
+    public ProjectConfig? Project { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string CountLabel { get; set; } = string.Empty;
+    public bool Collapsed { get; set; }
+    public string State { get; set; } = string.Empty;
+    public int ExpandOrder { get; set; } = -1;
+    public string Directory => Project?.Directory ?? string.Empty;
+    public string PortLabel => Project?.PortLabel ?? string.Empty;
+    public string DetailText
+    {
+        get
+        {
+            var parts = Directory.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length > 3 ? $"…/{string.Join('/', parts[^3..])}" : Directory;
+        }
+    }
+    public Microsoft.UI.Xaml.Visibility HeaderVisibility => Show(IsHeader);
+    public Microsoft.UI.Xaml.Visibility ProjectVisibility => Show(!IsHeader);
+    public Microsoft.UI.Xaml.Visibility MoreVisibility => Show(IsHeader && Group is not null);
+    public Microsoft.UI.Xaml.Visibility PortVisibility => Show(PortLabel.Length > 0);
+    public Microsoft.UI.Xaml.Visibility IdleDotVisibility => Show(State.Length == 0);
+    public Microsoft.UI.Xaml.Visibility RunningDotVisibility => Show(State == "running");
+    public Microsoft.UI.Xaml.Visibility BusyDotVisibility => Show(State is "starting" or "stopping");
 }
 
 public sealed class ProjectConfig
@@ -108,41 +171,18 @@ public sealed class RuntimeStatus : EventArgs
     public string ExitCodeText => ExitCode is { } code ? $"退出码 {code}" : Pid is { } processId ? $"PID {processId}" : "—";
     [JsonIgnore]
     public bool CanRemove => State is not ("starting" or "running" or "stopping");
-}
-
-public sealed class LogEvent : EventArgs
-{
-    public LogEvent(string runId, string projectId, string stream, string message, long timestamp, string mode)
-    {
-        RunId = runId; ProjectId = projectId; Stream = stream; Message = message; Timestamp = timestamp; Mode = mode;
-    }
-    public string RunId { get; }
-    public string ProjectId { get; }
-    public string Stream { get; }
-    public string Message { get; init; }
-    public long Timestamp { get; }
-    public string Mode { get; }
-}
-
-public sealed class LogLineView
-{
-    public LogLineView(LogEvent source, IReadOnlyList<LogLineSegment> segments)
-    {
-        Source = source;
-        Segments = segments;
-    }
-
-    public LogEvent Source { get; }
-    public string Stream => Source.Stream;
-    public string TimestampText => DateTimeOffset.FromUnixTimeMilliseconds(Source.Timestamp).ToLocalTime().ToString("HH:mm:ss");
-    public IReadOnlyList<LogLineSegment> Segments { get; }
-}
-
-public sealed class LogLineSegment
-{
-    public string Text { get; init; } = string.Empty;
-    public string? Url { get; init; }
-    public bool IsLink => Url is not null;
+    [JsonIgnore]
+    public string TimeText => ExitCode?.ToString() ?? Pid?.ToString() ?? "—";
+    [JsonIgnore]
+    public Microsoft.UI.Xaml.Visibility RemoveVisibility => CanRemove ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    [JsonIgnore]
+    public Microsoft.UI.Xaml.Visibility AccentDotVisibility => State is "running" or "starting" or "succeeded" ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    [JsonIgnore]
+    public Microsoft.UI.Xaml.Visibility WarningDotVisibility => State == "stopping" ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    [JsonIgnore]
+    public Microsoft.UI.Xaml.Visibility DangerDotVisibility => State == "failed" ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    [JsonIgnore]
+    public Microsoft.UI.Xaml.Visibility IdleDotVisibility => State == "stopped" ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 }
 
 public sealed record GitProjectStatus(

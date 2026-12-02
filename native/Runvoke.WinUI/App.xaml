@@ -5,10 +5,15 @@
     xmlns:muxc="using:Microsoft.UI.Xaml.Controls">
   <Application.Resources>
     <ResourceDictionary>
-      <muxc:XamlControlsResources />
+      <ResourceDictionary.MergedDictionaries>
+        <muxc:XamlControlsResources />
+        <ResourceDictionary Source="ms-appx:///Themes/Controls.xaml" />
+        <ResourceDictionary Source="ms-appx:///Themes/Hyperlink.xaml" />
+      </ResourceDictionary.MergedDictionaries>
       <Color x:Key="SystemAccentColor">#637E68</Color>
       <SolidColorBrush x:Key="SystemControlHighlightAccentBrush" Color="#637E68" />
       <SolidColorBrush x:Key="SystemControlHighlightAltAccentBrush" Color="#637E68" />
+      <x:Boolean x:Key="HyperlinkUnderlineVisible">True</x:Boolean>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
           <SolidColorBrush x:Key="RunvokeCanvasBrush" Color="#F7F5F1" />
@@ -23,6 +28,50 @@
           <SolidColorBrush x:Key="RunvokeTerminalInkBrush" Color="#EDF0EA" />
           <SolidColorBrush x:Key="RunvokeTerminalMutedBrush" Color="#B8C0B8" />
           <SolidColorBrush x:Key="RunvokeTerminalLinkBrush" Color="#A8D0AA" />
+          <SolidColorBrush x:Key="HyperlinkForegroundPointerOver" Color="#C3DEC1" />
+          <SolidColorBrush x:Key="HyperlinkForegroundPressed" Color="#C3DEC1" />
+          <SolidColorBrush x:Key="RunvokeSurfaceMutedBrush" Color="#F5F1EB" />
+          <SolidColorBrush x:Key="RunvokeSubtleBrush" Color="#9A9288" />
+          <SolidColorBrush x:Key="RunvokeAccentStrongBrush" Color="#4F6955" />
+          <SolidColorBrush x:Key="RunvokeAccentSoftBrush" Color="#E5EDE3" />
+          <SolidColorBrush x:Key="RunvokeOnAccentBrush" Color="#FFFDF9" />
+          <SolidColorBrush x:Key="RunvokeDangerBrush" Color="#A9564D" />
+          <SolidColorBrush x:Key="RunvokeDangerSoftBrush" Color="#F8E9E6" />
+          <SolidColorBrush x:Key="RunvokeWarningBrush" Color="#A57636" />
+          <SolidColorBrush x:Key="RunvokeIdleDotBrush" Color="#B0AAA1" />
+          <SolidColorBrush x:Key="RunvokeHoverBrush" Color="#99FFFDF9" />
+          <SolidColorBrush x:Key="RunvokeSelectedLineBrush" Color="#D5DDD1" />
+          <SolidColorBrush x:Key="RunvokeRunPanelBrush" Color="#F8F5F0" />
+          <SolidColorBrush x:Key="RunvokeDialogBorderBrush" Color="#DED8CF" />
+          <SolidColorBrush x:Key="RunvokeDialogFooterBrush" Color="#FAF8F4" />
+          <SolidColorBrush x:Key="RunvokeSearchGlowBrush" Color="#D9AF4C" />
+          <LinearGradientBrush x:Key="RunvokeSearchGlowGradientBrush" StartPoint="0,1" EndPoint="0,0">
+            <GradientStop Color="#2ED9AF4C" Offset="0" />
+            <GradientStop Color="#14D9AF4C" Offset="0.5" />
+            <GradientStop Color="#00D9AF4C" Offset="1" />
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="RunvokeDialogHeaderBrush" StartPoint="0,0.18" EndPoint="1,0.82">
+            <GradientStop Color="#FFFDF9" Offset="0" />
+            <GradientStop Color="#F6F3EC" Offset="1" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="RunvokeSwitchOffBrush" Color="#D9D3CA" />
+          <SolidColorBrush x:Key="RunvokeSwitchKnobBrush" Color="#FFFDF9" />
+          <SolidColorBrush x:Key="RunvokeTerminalBarBrush" Color="#343632" />
+          <SolidColorBrush x:Key="RunvokeTerminalControlBrush" Color="#D2CDC4" />
+          <SolidColorBrush x:Key="RunvokeTerminalErrorBrush" Color="#EDAAA1" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#99FFFDF9" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#99FFFDF9" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#E5EDE3" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#E5EDE3" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#E5EDE3" />
+          <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#637E68" />
+          <SolidColorBrush x:Key="ToastSuccessBackground" Color="#F4F8F3" />
+          <SolidColorBrush x:Key="ConfirmScrimBrush" Color="#4D302D29" />
+          <SolidColorBrush x:Key="ToastSuccessBorder" Color="#CBD7C9" />
+          <SolidColorBrush x:Key="ToastSuccessText" Color="#3B5540" />
+          <SolidColorBrush x:Key="ToastErrorBackground" Color="#FFF7F5" />
+          <SolidColorBrush x:Key="ToastErrorBorder" Color="#ECC9C4" />
+          <SolidColorBrush x:Key="ToastErrorText" Color="#8B423A" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
           <SolidColorBrush x:Key="RunvokeCanvasBrush" Color="#171A18" />
@@ -37,6 +86,50 @@
           <SolidColorBrush x:Key="RunvokeTerminalInkBrush" Color="#EDF0EA" />
           <SolidColorBrush x:Key="RunvokeTerminalMutedBrush" Color="#9BA79D" />
           <SolidColorBrush x:Key="RunvokeTerminalLinkBrush" Color="#A8D0AA" />
+          <SolidColorBrush x:Key="HyperlinkForegroundPointerOver" Color="#C3DEC1" />
+          <SolidColorBrush x:Key="HyperlinkForegroundPressed" Color="#C3DEC1" />
+          <SolidColorBrush x:Key="RunvokeSurfaceMutedBrush" Color="#2D332F" />
+          <SolidColorBrush x:Key="RunvokeSubtleBrush" Color="#858F87" />
+          <SolidColorBrush x:Key="RunvokeAccentStrongBrush" Color="#AFD0AD" />
+          <SolidColorBrush x:Key="RunvokeAccentSoftBrush" Color="#263A2A" />
+          <SolidColorBrush x:Key="RunvokeOnAccentBrush" Color="#172019" />
+          <SolidColorBrush x:Key="RunvokeDangerBrush" Color="#E4877B" />
+          <SolidColorBrush x:Key="RunvokeDangerSoftBrush" Color="#482A27" />
+          <SolidColorBrush x:Key="RunvokeWarningBrush" Color="#E2B36F" />
+          <SolidColorBrush x:Key="RunvokeIdleDotBrush" Color="#6F7A72" />
+          <SolidColorBrush x:Key="RunvokeHoverBrush" Color="#0EFFFFFF" />
+          <SolidColorBrush x:Key="RunvokeSelectedLineBrush" Color="#53725A" />
+          <SolidColorBrush x:Key="RunvokeRunPanelBrush" Color="#202622" />
+          <SolidColorBrush x:Key="RunvokeDialogBorderBrush" Color="#465148" />
+          <SolidColorBrush x:Key="RunvokeDialogFooterBrush" Color="#222823" />
+          <SolidColorBrush x:Key="RunvokeSearchGlowBrush" Color="#E6C57A" />
+          <LinearGradientBrush x:Key="RunvokeSearchGlowGradientBrush" StartPoint="0,1" EndPoint="0,0">
+            <GradientStop Color="#33E6C57A" Offset="0" />
+            <GradientStop Color="#1AE6C57A" Offset="0.5" />
+            <GradientStop Color="#00E6C57A" Offset="1" />
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="RunvokeDialogHeaderBrush" StartPoint="0,0.18" EndPoint="1,0.82">
+            <GradientStop Color="#29302B" Offset="0" />
+            <GradientStop Color="#222823" Offset="1" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="RunvokeSwitchOffBrush" Color="#414B44" />
+          <SolidColorBrush x:Key="RunvokeSwitchKnobBrush" Color="#EDF0EA" />
+          <SolidColorBrush x:Key="RunvokeTerminalBarBrush" Color="#1B211D" />
+          <SolidColorBrush x:Key="RunvokeTerminalControlBrush" Color="#D2CDC4" />
+          <SolidColorBrush x:Key="RunvokeTerminalErrorBrush" Color="#EDAAA1" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#0EFFFFFF" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#0EFFFFFF" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#263A2A" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#263A2A" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#263A2A" />
+          <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#8DB38F" />
+          <SolidColorBrush x:Key="ToastSuccessBackground" Color="#233329" />
+          <SolidColorBrush x:Key="ConfirmScrimBrush" Color="#99000000" />
+          <SolidColorBrush x:Key="ToastSuccessBorder" Color="#527257" />
+          <SolidColorBrush x:Key="ToastSuccessText" Color="#C8DFC6" />
+          <SolidColorBrush x:Key="ToastErrorBackground" Color="#35221F" />
+          <SolidColorBrush x:Key="ToastErrorBorder" Color="#8F4F49" />
+          <SolidColorBrush x:Key="ToastErrorText" Color="#F1B1AA" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
     </ResourceDictionary>

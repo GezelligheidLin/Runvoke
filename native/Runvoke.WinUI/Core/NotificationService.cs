@@ -10,12 +10,7 @@ public sealed class NotificationService : IDisposable
 
     public NotificationService()
     {
-        try
-        {
-            AppNotificationManager.Default.Register();
-            _registered = true;
-        }
-        catch { }
+        // Registration is deferred until the app has a fully initialized window.
     }
 
     public void Initialize(Runvoke.WinUI.NotificationWindow window, string position, bool reduceMotion, bool stacking = false, IntPtr ownerHandle = default)

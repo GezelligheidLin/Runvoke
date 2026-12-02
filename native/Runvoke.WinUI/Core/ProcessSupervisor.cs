@@ -59,8 +59,11 @@ public sealed class ProcessSupervisor
             StartInfo = CreateStartInfo(project, task),
             EnableRaisingEvents = true,
         };
-        var run = new ManagedRun(runId, project, task, process);
+        // The run caches process.Id, which is only readable after Start; a
+        // Process without an associated OS process throws
+        // "No process is associated with this object."
         if (!process.Start()) throw new InvalidOperationException("无法启动任务进程。");
+        var run = new ManagedRun(runId, project, task, process);
         try
         {
             run.Job = WindowsJob.Attach(process);
@@ -82,23 +85,20 @@ public sealed class ProcessSupervisor
             }
         }
         _runs[runId] = run;
-        var status = run.CreateStatus("running", process.Id, null);
+        var status = run.CreateStatus("running", run.Pid, null);
         PublishStatus(status);
         LogReceived?.Invoke(this, new LogEvent(
             run.RunId,
             run.Project.Id,
             "system",
-            $"已启动「{run.Task.Name}」· PID {process.Id}",
+            run.Redact($"已启动「{run.Task.Name}」· PID {run.Pid}"),
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             "append"));
 
-        // Create both readers before wiring the exit callback. A very short-lived
-        // command can exit between Process.Start and the callback registration;
-        // the completion path must still wait for the final stdout/stderr bytes.
-        run.StreamTasks.Add(ReadStreamAsync(run, process.StandardOutput, "stdout"));
-        run.StreamTasks.Add(ReadStreamAsync(run, process.StandardError, "stderr"));
-        process.Exited += (_, _) => _ = CompleteAsync(run);
-        if (process.HasExited) _ = CompleteAsync(run);
+        // Start both pipes before observing exit so short-lived commands retain their tail.
+        run.StreamTasks.Add(Task.Run(() => ReadStreamAsync(run, process.StandardOutput, "stdout")));
+        run.StreamTasks.Add(Task.Run(() => ReadStreamAsync(run, process.StandardError, "stderr")));
+        _ = CompleteAsync(run);
             return Task.FromResult(status);
         }
     }
@@ -110,58 +110,107 @@ public sealed class ProcessSupervisor
 
         run.StopRequested = true;
         PublishStatus(run.CreateStatus("stopping", run.Pid, null));
-        run.Job?.Terminate();
-        try
+        var notices = new List<string>();
+        // A child can spawn between Process.Start and job assignment, and a
+        // dev-server wrapper may restart its own children. Re-attach and kill the
+        // whole snapshot a few times, mirroring the Tauri baseline.
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            if (!run.Process.HasExited) run.Process.Kill(entireProcessTree: true);
+            cancellationToken.ThrowIfCancellationRequested();
+            try { run.Job?.Terminate(); }
+            catch (Exception error) { notices.Add($"终止 Job Object 失败：{error.Message}"); }
+            foreach (var pid in WindowsProcessTree.Descendants(run.Pid))
+            {
+                if (pid == Environment.ProcessId) continue;
+                try { run.Job?.AttachPid(pid); } catch { }
+                WindowsProcessTree.TerminatePid(pid);
+            }
+            if (attempt < 2) await Task.Delay(80, cancellationToken);
         }
-        catch (InvalidOperationException) { }
-        try { await run.Process.WaitForExitAsync(cancellationToken); }
-        catch (InvalidOperationException) { }
-        try { return await run.Completion.Task.WaitAsync(cancellationToken); }
-        catch (InvalidOperationException)
+
+        var exited = await WaitForExitAsync(run.Process, TimeSpan.FromSeconds(3), run);
+        if (!exited)
         {
-            int? exitCode = null;
-            try { if (run.Process.HasExited) exitCode = run.Process.ExitCode; } catch (InvalidOperationException) { }
-            var stopped = run.CreateStatus("stopped", run.Pid, exitCode);
-            PublishStatus(stopped);
-            return stopped;
+            try { run.Process.Kill(); } catch { }
+            exited = await WaitForExitAsync(run.Process, TimeSpan.FromSeconds(1), run);
         }
+        if (!exited)
+        {
+            try { run.Process.Kill(entireProcessTree: true); } catch { }
+            exited = await WaitForExitAsync(run.Process, TimeSpan.FromSeconds(1), run);
+        }
+        if (!exited || WindowsProcessTree.Descendants(run.Pid).Count > 0)
+            throw new InvalidOperationException("停止任务超时，仍有进程未退出，请稍后重试。");
+
+        foreach (var notice in notices) EmitSystemLog(run, $"回收提示：{notice}");
+        // The exit observer drains both pipes before publishing the terminal status.
+        return await run.Completion.Task.WaitAsync(TimeSpan.FromSeconds(8), cancellationToken);
     }
 
     public async Task StopAllAsync(CancellationToken cancellationToken = default)
     {
         if (Interlocked.Exchange(ref _stopAllInProgress, 1) != 0)
             throw new InvalidOperationException("已经有一个停止全部任务的操作正在进行。");
+        var failures = new List<string>();
         try
         {
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var activeRunIds = _runs.Keys.ToArray();
-                if (activeRunIds.Length == 0) return;
-                await Task.WhenAll(activeRunIds.Select(async runId =>
+                if (activeRunIds.Length == 0) break;
+                foreach (var runId in activeRunIds)
                 {
                     try { await StopAsync(runId, cancellationToken); }
                     catch (KeyNotFoundException) { /* completed between snapshot and stop */ }
-                }));
+                    catch (InvalidOperationException error) { failures.Add(error.Message); }
+                }
             }
+            if (failures.Count > 0) throw new InvalidOperationException(failures[0]);
         }
         finally { Volatile.Write(ref _stopAllInProgress, 0); }
+    }
+
+    private static async Task<bool> WaitForExitAsync(Process process, TimeSpan timeout, ManagedRun run)
+    {
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(timeout);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            try { return process.HasExited; }
+            catch (InvalidOperationException) { return run.Completion.Task.IsCompleted; }
+        }
+        catch (InvalidOperationException) { return true; }
     }
 
     private async Task CompleteAsync(ManagedRun run)
     {
         try { await run.Process.WaitForExitAsync(); } catch { return; }
-        try { await Task.WhenAll(run.StreamTasks); } catch { }
-        if (!_runs.TryRemove(run.RunId, out _)) return;
-        var exitCode = run.Process.ExitCode;
-        var state = run.StopRequested ? "stopped" : exitCode == 0 ? "succeeded" : "failed";
-        var status = run.CreateStatus(state, run.Process.Id, exitCode);
+        // Do not let a detached descendant holding the stdout pipe block the
+        // run from reaching a terminal state.
+        run.PipeCancellation.CancelAfter(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(run.StreamTasks);
+        int exitCode = run.Process.ExitCode;
+        string state = run.StopRequested ? "stopped" : exitCode == 0 ? "succeeded" : "failed";
+        var status = run.CreateStatus(state, run.Pid, exitCode);
+        EmitSystemLog(run, run.StopRequested ? "任务已停止" : $"任务已结束 · code {exitCode}");
+        run.Dispose();
+        _runs.TryRemove(run.RunId, out _);
         PublishStatus(status);
         run.Completion.TrySetResult(status);
-        run.Dispose();
     }
+
+    private void EmitSystemLog(ManagedRun run, string message) =>
+        LogReceived?.Invoke(this, new LogEvent(
+            run.RunId,
+            run.Project.Id,
+            "system",
+            run.Redact(message),
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            "append"));
 
     public IReadOnlyList<RuntimeStatus> ListRuns() =>
         _history.Values.OrderByDescending(status => status.StartedAt ?? 0).ToArray();
@@ -177,19 +226,22 @@ public sealed class ProcessSupervisor
     private async Task ReadStreamAsync(ManagedRun run, StreamReader reader, string stream)
     {
         var buffer = new char[4096];
+        var parser = new TerminalLogParser();
         try
         {
             while (true)
             {
-                var length = await reader.ReadAsync(buffer.AsMemory());
+                var length = await reader.ReadAsync(buffer.AsMemory(), run.PipeCancellation.Token).ConfigureAwait(false);
                 if (length == 0) break;
-                EmitParserUpdates(run, stream, run.Parser(stream).Feed(buffer.AsSpan(0, length)));
+                EmitParserUpdates(run, stream, parser.Feed(buffer.AsSpan(0, length)));
             }
         }
+        catch (OperationCanceledException) when (run.PipeCancellation.IsCancellationRequested) { }
         catch (ObjectDisposedException) { }
+        catch (IOException) { EmitSystemLog(run, $"读取 {stream} 日志失败"); }
         finally
         {
-            EmitParserUpdates(run, stream, run.Parser(stream).Finish());
+            EmitParserUpdates(run, stream, parser.Finish());
         }
     }
 
@@ -200,7 +252,7 @@ public sealed class ProcessSupervisor
     {
         foreach (var update in updates)
         {
-            var message = run.Redact(update.Message);
+            var message = TerminalLogParser.LimitMessage(run.Redact(update.Message));
             var mode = update.Mode == "append" && IsWebpackProgress(update.Message)
                 ? "progress"
                 : update.Mode;
@@ -222,7 +274,7 @@ public sealed class ProcessSupervisor
         var rest = lower[(marker + "[webpack.progress]".Length)..];
         if (rest.Length == 0 || !char.IsWhiteSpace(rest[0])) return false;
         rest = rest.TrimStart();
-        var digits = rest.TakeWhile(char.IsDigit).Count();
+        var digits = rest.TakeWhile(char.IsAsciiDigit).Count();
         return digits is >= 1 and <= 3 && rest.Length > digits && rest[digits] == '%' &&
             (rest.Length == digits + 1 || char.IsWhiteSpace(rest[digits + 1]));
     }
@@ -242,6 +294,7 @@ public sealed class ProcessSupervisor
             StandardErrorEncoding = Encoding.UTF8,
         };
         startInfo.ArgumentList.Add("-NoLogo");
+        startInfo.ArgumentList.Add("-NoProfile");
         startInfo.ArgumentList.Add("-NonInteractive");
         startInfo.ArgumentList.Add("-ExecutionPolicy");
         startInfo.ArgumentList.Add("Bypass");
@@ -264,6 +317,7 @@ public sealed class ProcessSupervisor
             Project = project;
             Task = task;
             Process = process;
+            Pid = process.Id;
             StartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _secrets = project.Env.Select(variable => variable.Value.Trim()).Where(value => value.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
         }
@@ -273,23 +327,13 @@ public sealed class ProcessSupervisor
         public ProjectTask Task { get; }
         public Process Process { get; }
         public long StartedAt { get; }
-        public int Pid => Process.Id;
+        public int Pid { get; }
         public WindowsJob? Job { get; set; }
         public bool StopRequested { get; set; }
         public TaskCompletionSource<RuntimeStatus> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly ConcurrentDictionary<string, TerminalLogParser> _parsers = [];
         private readonly string[] _secrets;
         public List<Task> StreamTasks { get; } = [];
-
-        public TerminalLogParser Parser(string stream)
-        {
-            if (!_parsers.TryGetValue(stream, out var parser))
-            {
-                parser = new TerminalLogParser();
-                _parsers[stream] = parser;
-            }
-            return parser;
-        }
+        public CancellationTokenSource PipeCancellation { get; } = new();
 
         public string Redact(string message)
         {
@@ -303,8 +347,77 @@ public sealed class ProcessSupervisor
 
         public void Dispose()
         {
+            PipeCancellation.Dispose();
             Job?.Dispose();
             Process.Dispose();
+        }
+    }
+
+    internal static class WindowsProcessTree
+    {
+        public static IReadOnlyList<int> Descendants(int rootPid)
+        {
+            var parentByPid = new Dictionary<int, int>();
+            var snapshot = CreateToolhelp32Snapshot(0x00000002, 0);
+            if (snapshot == new IntPtr(-1)) return [];
+            var entry = new ProcessEntry { Size = (uint)Marshal.SizeOf<ProcessEntry>() };
+            try
+            {
+                var ok = Process32First(snapshot, ref entry);
+                while (ok)
+                {
+                    parentByPid[(int)entry.ProcessId] = (int)entry.ParentProcessId;
+                    ok = Process32Next(snapshot, ref entry);
+                }
+            }
+            finally { CloseHandle(snapshot); }
+            if (!parentByPid.ContainsKey(rootPid)) return [];
+            var tree = new HashSet<int> { rootPid };
+            while (true)
+            {
+                var before = tree.Count;
+                foreach (var (pid, parent) in parentByPid)
+                    if (parent == rootPid || tree.Contains(parent)) tree.Add(pid);
+                if (tree.Count == before) break;
+            }
+            tree.Remove(rootPid);
+            return tree.ToArray();
+        }
+
+        public static void TerminatePid(int pid)
+        {
+            var handle = OpenProcess(0x0001, false, pid);
+            if (handle == IntPtr.Zero) return;
+            try { TerminateProcess(handle, 1); }
+            finally { CloseHandle(handle); }
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool Process32First(IntPtr snapshot, ref ProcessEntry entry);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool Process32Next(IntPtr snapshot, ref ProcessEntry entry);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct ProcessEntry
+        {
+            public uint Size;
+            public uint Usage;
+            public uint ProcessId;
+            public IntPtr DefaultHeapId;
+            public uint ModuleId;
+            public uint Threads;
+            public uint ParentProcessId;
+            public int PriorityClassBase;
+            public uint Flags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string ExeFile;
         }
     }
 
@@ -351,6 +464,15 @@ public sealed class ProcessSupervisor
             if (_handle != IntPtr.Zero) TerminateJobObject(_handle, 1);
         }
 
+        public void AttachPid(int processId)
+        {
+            if (_handle == IntPtr.Zero) return;
+            var process = OpenProcess(0x0100 | 0x0001, false, processId);
+            if (process == IntPtr.Zero) return;
+            try { AssignProcessToJobObject(_handle, process); }
+            finally { CloseHandle(process); }
+        }
+
         public void Dispose()
         {
             if (_handle == IntPtr.Zero) return;
@@ -371,6 +493,8 @@ public sealed class ProcessSupervisor
         private static extern bool TerminateJobObject(IntPtr job, uint exitCode);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct JobObjectBasicLimitInformation

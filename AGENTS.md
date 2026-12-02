@@ -36,7 +36,7 @@
 - 设置中的项目配置目录入口必须由 Rust 固定定位应用配置目录后打开系统文件管理器，不得接受或执行任意前端路径。
 - 项目导入支持 VS Code 与 Cursor；只能读取 Code、Code Insiders、VSCodium 或 Cursor 的用户级工作区记录，导入前必须展示可勾选清单、按规范化路径去重，且不得自动执行导入项目的命令。
 - 本地 MCP 服务默认关闭，仅监听 `127.0.0.1`，所有请求必须使用本机保存的 Bearer 令牌；令牌与环境变量值不得出现在日志、Toast、错误信息或仓库中。
-- MCP 只提供查看、启动、停止、编辑、分组、受控设置与更新请求等工具，不得暴露任何删除项目、分组或运行记录的工具。MCP 项目导入只能接收 Agent 显式提交的候选目录并打开独立的 Agent 前台可勾选清单，不得读取或混入 VS Code/Cursor 记录，也不得复用普通项目导入流程；由用户确认后才可写入。更新安装同样必须在前台确认。
+- MCP 提供读取、启停、编辑、新增、分组、批量操作、受控设置、更新请求，以及删除项目/分组（组内项目保留并移到未分组；不提供删除运行记录）的工具。默认写操作需在前台确认；用户可在设置页手动开启“静默执行 MCP 操作”，开启后导入与删除等操作直接执行，但安装更新始终需要前台确认。工具权限支持只读/编辑模式与逐工具白名单；静默开关与工具权限只能由用户修改，MCP 的 update_settings 不得改动。MCP 项目导入仍只能接收 Agent 显式提交的候选目录（静默关闭时打开独立前台清单，静默开启时直接导入），不得读取或混入 VS Code/Cursor 记录。
 - MCP 修改项目或分组后必须通知前端刷新完整工作区数据；不得只刷新项目或分组之一，以免已归组项目在侧栏被错误隐藏。
 
 ## 编码规范
@@ -67,3 +67,7 @@
 ## Windows 原生重写分支
 
 `feature/winui3-csharp-rewrite` 用于 WinUI 3 + C#/.NET 8 的 Windows 原生客户端重写，入口位于 `native/Runvoke.WinUI`。现有 Tauri/Vue/Rust 客户端在原生版本完成完整功能验证前继续作为基线；原生版本必须兼容现有项目配置和 `runId` 运行实例契约，并保持隐藏窗口、完整子进程树回收、日志有界解析、敏感信息保护、MCP 回环认证和签名更新等约束。
+
+原生日志刷新须保留正在阅读的行和滚动位置。修改日志时运行 `dotnet run --project native/tests/TerminalLogs/TerminalLogs.csproj`，并在 WinUI 验证进度重绘、滚动跟随和历史淘汰后的阅读位置。
+
+原生预览使用 `native-v<版本>` 标签触发 `.github/workflows/release-native.yml`，发布独立的 `latest-native.json` 与 `latest-native-prerelease.json`；不得覆盖 Tauri 的 `latest.json` 或 `latest-prerelease.json`。

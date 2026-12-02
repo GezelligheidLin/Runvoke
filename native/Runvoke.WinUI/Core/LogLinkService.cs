@@ -6,16 +6,20 @@ namespace Runvoke.WinUI.Core;
 
 public sealed class LogLinkService
 {
-    private static readonly Regex LinkPattern = new("https?://[^\\s<>()\\[\\]{}\\\"']+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex LinkPattern = new(@"https?://[^\s<>""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex PrimaryLocal = new(@"\blocal\s*:\s*http://localhost(?=[:/?#\s<>""']|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    public IReadOnlyList<Uri> FindLinks(IEnumerable<string> messages)
+    public long? FindLocalRow(IReadOnlyList<LogEvent> rows)
     {
-        var links = new List<Uri>();
-        foreach (var message in messages)
-            foreach (Match match in LinkPattern.Matches(message))
-                if (Uri.TryCreate(match.Value.TrimEnd('.', ',', ';'), UriKind.Absolute, out var uri) &&
-                    (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)) links.Add(uri);
-        return links;
+        long? first = null, primary = null;
+        foreach (var row in rows)
+        {
+            if (!row.Message.Contains("http://localhost", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!Split(row.Message).Any(segment => segment.Url is { } url && new Uri(url) is { Scheme: "http", Host: "localhost" })) continue;
+            first ??= row.RowId;
+            if (PrimaryLocal.IsMatch(row.Message)) primary = row.RowId;
+        }
+        return primary ?? first;
     }
 
     public IReadOnlyList<LogLineSegment> Split(string message)
@@ -27,7 +31,7 @@ public sealed class LogLinkService
             if (match.Index > cursor)
                 segments.Add(new LogLineSegment { Text = message[cursor..match.Index] });
 
-            var candidate = match.Value.TrimEnd('.', ',', ';', ':', ')', ']', '}');
+            var candidate = match.Value.TrimEnd(')', ',', '.', ';', '!', '?');
             if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri) &&
                 (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
             {

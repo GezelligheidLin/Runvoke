@@ -4,336 +4,1114 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
+    xmlns:controls="using:Runvoke.WinUI.Controls"
     mc:Ignorable="d"
     Title="Runvoke">
-  <Grid x:Name="DropRoot" Background="{ThemeResource RunvokeCanvasBrush}" Foreground="{ThemeResource RunvokeInkBrush}" AllowDrop="True" DragOver="DropRoot_DragOver" DragLeave="DropRoot_DragLeave" Drop="DropRoot_Drop" ContextRequested="DropRoot_ContextRequested" RenderTransformOrigin="0.5,0.5">
+  <Grid x:Name="DropRoot" Background="{ThemeResource RunvokeCanvasBrush}" AllowDrop="True" DragOver="DropRoot_DragOver" DragLeave="DropRoot_DragLeave" Drop="DropRoot_Drop" ContextRequested="DropRoot_ContextRequested" RenderTransformOrigin="0.5,0.5">
     <Grid.RenderTransform><ScaleTransform x:Name="DropScale" ScaleX="1" ScaleY="1" /></Grid.RenderTransform>
-      <muxc:NavigationView x:Name="Navigation" IsBackButtonVisible="Collapsed" IsSettingsVisible="True" IsPaneVisible="False" PaneBackground="{ThemeResource RunvokeSidebarBrush}" Background="{ThemeResource RunvokeCanvasBrush}" SelectionChanged="Navigation_SelectionChanged">
-      <muxc:NavigationView.MenuItems>
-        <muxc:NavigationViewItem Content="工作台" Tag="workspace" Icon="Home" />
-      </muxc:NavigationView.MenuItems>
-      <muxc:NavigationView.FooterMenuItems>
-        <muxc:NavigationViewItem x:Name="GithubFooterItem" Content="GitHub 仓库" Tag="github" Icon="Link" />
-        <muxc:NavigationViewItem x:Name="UpdateFooterItem" Content="发现更新" Tag="updates" Icon="Download" Visibility="Collapsed" />
-      </muxc:NavigationView.FooterMenuItems>
-      <muxc:NavigationView.Content>
-        <Grid x:Name="RootGrid">
-          <Grid x:Name="WorkspaceView" Padding="24">
+    <Grid x:Name="WindowFrame">
+      <Grid.RowDefinitions>
+        <RowDefinition x:Name="TitleBarRow" Height="32" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+      <Grid x:Name="AppTitleBar" Background="{ThemeResource RunvokeSidebarBrush}" />
+    <Grid x:Name="RootGrid" Grid.Row="1" Background="{ThemeResource RunvokeSidebarBrush}">
+      <Canvas x:Name="DragLayer" Canvas.ZIndex="150" IsHitTestVisible="False" />
+      <Grid x:Name="WorkspaceView">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition x:Name="WorkspaceSidebarColumn" Width="292" MinWidth="220" MaxWidth="420" />
+          <ColumnDefinition Width="1" />
+          <ColumnDefinition Width="*" MinWidth="420" />
+        </Grid.ColumnDefinitions>
+
+        <Grid Grid.Column="0" Background="{ThemeResource RunvokeSidebarBrush}">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="82" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="46" />
+          </Grid.RowDefinitions>
+
+          <Grid Padding="20,0" ColumnSpacing="11" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,0,1">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="32" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Image Source="ms-appx:///Assets/BrandMark.png" Width="32" Height="32" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+              <TextBlock Text="Runvoke" FontSize="16" FontFamily="Microsoft YaHei UI" FontWeight="Bold" Foreground="{ThemeResource RunvokeInkBrush}" />
+              <TextBlock Text="本地项目运行控制台" FontSize="12" Foreground="{ThemeResource RunvokeMutedBrush}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <Button Grid.Column="2" Content="设置" Style="{StaticResource RunvokeGhostButtonStyle}" Padding="6,0" MinWidth="40" MinHeight="32" VerticalAlignment="Center" Click="OpenSettingsButton_Click" />
+          </Grid>
+
+          <Grid Grid.Row="1" Padding="20,27,20,13">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid ColumnSpacing="6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="我的项目" FontSize="15" VerticalAlignment="Center" FontFamily="Microsoft YaHei UI" FontWeight="Bold" Foreground="{ThemeResource RunvokeInkBrush}" />
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                <StackPanel.Resources>
+                  <x:Double x:Key="ProjectToolbarIconSize">13</x:Double>
+                  <Style x:Key="ProjectToolbarButtonStyle" TargetType="Button" BasedOn="{StaticResource RunvokeGhostButtonStyle}">
+                    <Setter Property="Width" Value="30" />
+                    <Setter Property="Height" Value="30" />
+                    <Setter Property="Padding" Value="0" />
+                  </Style>
+                </StackPanel.Resources>
+                <Button Style="{StaticResource ProjectToolbarButtonStyle}" Click="ToggleAllGroupsButton_Click" Visibility="{x:Bind ViewModel.CanToggleAllGroups, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.ToggleAllGroupsLabel, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind ViewModel.ToggleAllGroupsLabel, Mode=OneWay}">
+                  <Viewbox Width="{StaticResource ProjectToolbarIconSize}" Height="{StaticResource ProjectToolbarIconSize}" IsHitTestVisible="False">
+                    <Canvas Width="20" Height="20">
+                      <Path Visibility="{x:Bind ViewModel.HasExpandedSection, Mode=OneWay}" Data="M 18,2 L 12,8 M 12,2 V 8 H 18 M 2,18 L 8,12 M 2,12 H 8 V 18" Stroke="{ThemeResource RunvokeMutedBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" />
+                      <Path Visibility="{x:Bind ViewModel.AllGroupsCollapsed, Mode=OneWay}" Data="M 12,8 L 18,2 M 12,2 H 18 V 8 M 8,12 L 2,18 M 2,12 V 18 H 8" Stroke="{ThemeResource RunvokeMutedBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" />
+                    </Canvas>
+                  </Viewbox>
+                </Button>
+                <Button Style="{StaticResource ProjectToolbarButtonStyle}" Click="StopAllButton_Click" IsEnabled="{x:Bind ViewModel.HasActiveRuns, Mode=OneWay}" ToolTipService.ToolTip="停止全部项目任务" AutomationProperties.Name="停止全部项目任务">
+                  <Rectangle Width="9" Height="9" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeDangerBrush}" />
+                </Button>
+                <Button Style="{StaticResource ProjectToolbarButtonStyle}" Click="AddProjectButton_Click" ToolTipService.ToolTip="添加项目" AutomationProperties.Name="添加项目">
+                  <FontIcon Glyph="&#xE710;" FontSize="{StaticResource ProjectToolbarIconSize}" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+                </Button>
+              </StackPanel>
+            </Grid>
+            <TextBlock Grid.Row="1" Margin="0,5,0,0" Text="{x:Bind ViewModel.ProjectCountSummary, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource RunvokeMutedBrush}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
+          </Grid>
+
+          <Border Grid.Row="2" Margin="20,0,20,14" Height="40" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource RunvokeLineBrush}" Background="Transparent">
+            <Grid ColumnSpacing="8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <FontIcon Glyph="&#xE721;" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeSubtleBrush}" />
+              <TextBox x:Name="ProjectSearchBox" Grid.Column="1" Margin="0,4,0,0" PlaceholderText="搜索项目、目录或命令" PlaceholderForeground="{ThemeResource RunvokeSubtleBrush}" FontSize="13" BorderThickness="0" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeInkBrush}" GotFocus="ProjectSearchBox_GotFocus" LostFocus="ProjectSearchBox_LostFocus" TextChanged="ProjectSearchBox_TextChanged">
+                <TextBox.Resources>
+                  <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                  <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                  <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                  <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="Transparent" />
+                  <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                  <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                  <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                  <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="Transparent" />
+                </TextBox.Resources>
+              </TextBox>
+            </Grid>
+          </Border>
+          <Grid x:Name="SearchFocusGlow" Grid.Row="2" Margin="20,0,20,14" Height="8" VerticalAlignment="Bottom" Opacity="0" IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform>
+              <ScaleTransform x:Name="SearchFocusGlowScale" ScaleX="0" />
+            </Grid.RenderTransform>
+            <Border Height="8" VerticalAlignment="Bottom" CornerRadius="4" Background="{ThemeResource RunvokeSearchGlowGradientBrush}" />
+            <Border Height="1" VerticalAlignment="Bottom" Background="{ThemeResource RunvokeSearchGlowBrush}" />
+          </Grid>
+
+          <ListView x:Name="ProjectListView" Grid.Row="3" IsItemClickEnabled="False" ContainerContentChanging="ProjectListView_ContainerContentChanging" Padding="12,0,12,18" ItemsSource="{x:Bind ViewModel.SidebarRows, Mode=OneWay}" SelectionMode="Single" SelectionChanged="ProjectListView_SelectionChanged" AutomationProperties.Name="项目列表">
+            <ListView.Resources>
+              <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                  <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#00FFFDF9" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#00E5EDE3" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#00E5EDE3" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#00DDE9DA" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#00D3E1D0" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundPointerOver" Color="#302D29" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="#302D29" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundSelectedPointerOver" Color="#302D29" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundSelectedPressed" Color="#302D29" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#00637E68" />
+                  </ResourceDictionary>
+                  <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#00FFFFFF" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#00FFFFFF" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#00263A2A" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#002E4531" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#0034503A" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundPointerOver" Color="#EDF0EA" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="#EDF0EA" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundSelectedPointerOver" Color="#EDF0EA" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundSelectedPressed" Color="#EDF0EA" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#008DB38F" />
+                  </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
+              </ResourceDictionary>
+            </ListView.Resources>
+            <ListView.ContextFlyout>
+              <MenuFlyout>
+                <MenuFlyoutItem Text="添加项目…" Click="AddProjectButton_Click" />
+                <MenuFlyoutItem Text="新建分组…" Click="CreateGroupButton_Click" />
+              </MenuFlyout>
+            </ListView.ContextFlyout>
+            <!-- Deliberately not virtualized. With rows of mixed height the virtualizing panel only estimates
+                 the extent, and it re-anchors the scroll offset whenever a row is moved; during a drag that
+                 makes the list jump under the pointer. A sidebar holds tens of rows, so a plain StackPanel is fine. -->
+            <ListView.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel />
+              </ItemsPanelTemplate>
+            </ListView.ItemsPanel>
+            <ListView.ItemContainerStyle>
+              <Style TargetType="ListViewItem" BasedOn="{StaticResource RunvokePlainListItemStyle}">
+                <Setter Property="Padding" Value="0,0,0,5" />
+                <Setter Property="CornerRadius" Value="5" />
+              </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemContainerTransitions>
+              <TransitionCollection />
+            </ListView.ItemContainerTransitions>
+            <ListView.ItemTemplate>
+              <DataTemplate>
+                <Grid Background="Transparent">
+                  <Grid Visibility="{Binding HeaderVisibility}" Height="28" Margin="5,5,5,5" Background="Transparent">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.ContextFlyout>
+                      <MenuFlyout>
+                        <MenuFlyoutItem Text="重命名…" Tag="{Binding Group}" Visibility="{Binding MoreVisibility}" Click="RenameGroupButton_Click" />
+                        <MenuFlyoutItem Text="新建分组…" Click="CreateGroupButton_Click" />
+                        <MenuFlyoutSeparator Visibility="{Binding MoreVisibility}" />
+                        <MenuFlyoutItem Text="删除分组…" Tag="{Binding Group}" Visibility="{Binding MoreVisibility}" Click="DeleteGroupButton_Click" Foreground="{ThemeResource RunvokeDangerBrush}" />
+                      </MenuFlyout>
+                    </Grid.ContextFlyout>
+                    <Button Style="{StaticResource RunvokeSilentButtonStyle}" Tag="{Binding}" Click="SidebarHeader_Click" HorizontalAlignment="Stretch" MinHeight="28" ToolTipService.ToolTip="展开或收起分组">
+                      <StackPanel Orientation="Horizontal" Spacing="7">
+                        <FontIcon x:Name="GroupChevron" Glyph="&#xE70D;" FontSize="9" Width="16" Height="16" RenderTransformOrigin="0.5,0.5" Foreground="{ThemeResource RunvokeMutedBrush}">
+                          <FontIcon.RenderTransform>
+                            <RotateTransform />
+                          </FontIcon.RenderTransform>
+                        </FontIcon>
+                        <TextBlock Text="{Binding Name}" FontSize="11" FontWeight="SemiBold" CharacterSpacing="35" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding CountLabel}" FontSize="9" FontFamily="{StaticResource RunvokeMonoFont}" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeSubtleBrush}" />
+                      </StackPanel>
+                    </Button>
+                    <Button Grid.Column="1" Content="···" Visibility="{Binding MoreVisibility}" Style="{StaticResource RunvokeGhostButtonStyle}" Width="25" MinHeight="24" Padding="0" CornerRadius="3" Foreground="{ThemeResource RunvokeSubtleBrush}" AutomationProperties.Name="分组操作">
+                      <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                          <MenuFlyoutItem Text="重命名…" Tag="{Binding Group}" Click="RenameGroupButton_Click" />
+                          <MenuFlyoutItem Text="新建分组…" Click="CreateGroupButton_Click" />
+                          <MenuFlyoutSeparator />
+                          <MenuFlyoutItem Text="删除分组…" Tag="{Binding Group}" Click="DeleteGroupButton_Click" Foreground="{ThemeResource RunvokeDangerBrush}" />
+                        </MenuFlyout>
+                      </Button.Flyout>
+                    </Button>
+                  </Grid>
+                  <Grid x:Name="ProjectRowAnim" Visibility="{Binding ProjectVisibility}" VerticalAlignment="Top" ContextRequested="Project_ContextRequested" PointerEntered="ProjectRow_PointerEntered" PointerExited="ProjectRow_PointerExited" PointerCanceled="ProjectRow_PointerExited" PointerCaptureLost="ProjectRow_PointerExited">
+                  <Grid x:Name="ProjectRowBody" Margin="0,0,0,5" VerticalAlignment="Top" RenderTransformOrigin="0.5,0.5">
+                    <Grid.RenderTransform>
+                      <CompositeTransform />
+                    </Grid.RenderTransform>
+                    <Border x:Name="HoverFill" CornerRadius="5" Background="{ThemeResource RunvokeHoverBrush}" Opacity="0" IsHitTestVisible="False" />
+                    <Border x:Name="SelectFill" CornerRadius="5" BorderThickness="1" BorderBrush="{ThemeResource RunvokeSelectedLineBrush}" Background="{ThemeResource RunvokeAccentSoftBrush}" Opacity="{Binding SelectedOpacity}" IsHitTestVisible="False" />
+                    <Border x:Name="SelectLine" CornerRadius="5" BorderThickness="3,0,0,0" BorderBrush="{ThemeResource RunvokeAccentBrush}" Opacity="{Binding SelectedOpacity}" RenderTransformOrigin="0,0.5" IsHitTestVisible="False">
+                      <Border.RenderTransform>
+                        <ScaleTransform />
+                      </Border.RenderTransform>
+                    </Border>
+                    <Grid Padding="5,11,9,11" ColumnSpacing="10" Background="Transparent">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="16" />
+                      <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.ContextFlyout>
+                      <!-- 任务启停项与两个子菜单的内容在 ProjectContextMenu_Opening 中按项目动态生成 -->
+                      <MenuFlyout Opening="ProjectContextMenu_Opening">
+                        <MenuFlyoutSubItem Name="ProjectOpenSubmenu" Text="打开项目" />
+                        <MenuFlyoutItem Text="复制路径" Tag="{Binding Project}" Click="ProjectContextCopyPath_Click" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutSubItem Name="ProjectMoveSubmenu" Text="移动到分组" />
+                        <MenuFlyoutItem Text="编辑项目…" Tag="{Binding Project}" Click="ProjectContextEdit_Click" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="删除项目…" Tag="{Binding Project}" Click="ProjectContextDelete_Click" Foreground="{ThemeResource RunvokeDangerBrush}" />
+                      </MenuFlyout>
+                    </Grid.ContextFlyout>
+                    <Grid Width="16" Height="16" VerticalAlignment="Center">
+                      <Ellipse Width="7" Height="7" Fill="{ThemeResource RunvokeIdleDotBrush}" Visibility="{Binding IdleDotVisibility}" />
+                      <Ellipse Width="15" Height="15" Fill="{ThemeResource RunvokeAccentBrush}" Opacity="0.2" Visibility="{Binding RunningDotVisibility}" />
+                      <Ellipse Width="9" Height="9" Fill="{ThemeResource RunvokeAccentBrush}" Visibility="{Binding RunningDotVisibility}" />
+                      <Ellipse Width="7" Height="7" Fill="{ThemeResource RunvokeWarningBrush}" Visibility="{Binding BusyDotVisibility}" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" Spacing="3">
+                      <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeInkBrush}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
+                      <Grid ColumnSpacing="7">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding DetailText}" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeMutedBrush}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Directory}" />
+                        <Border Grid.Column="1" Visibility="{Binding PortVisibility}" Padding="4,1" CornerRadius="3" Background="{ThemeResource RunvokeHoverBrush}">
+                          <TextBlock Text="{Binding PortLabel}" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                        </Border>
+                      </Grid>
+                    </StackPanel>
+                    </Grid>
+                  </Grid>
+                  </Grid>
+                </Grid>
+              </DataTemplate>
+            </ListView.ItemTemplate>
+          </ListView>
+          <StackPanel Grid.Row="3" Padding="14,46" Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Top" Visibility="{x:Bind ViewModel.ProjectListEmptyVisibility, Mode=OneWay}">
+            <TextBlock Text="{x:Bind ViewModel.ProjectListEmptyText, Mode=OneWay}" FontSize="13" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+          </StackPanel>
+
+          <Grid Grid.Row="4" Padding="20,0" ColumnSpacing="8" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,1,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Ellipse Width="7" Height="7" Fill="{ThemeResource RunvokeAccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="应用将在系统托盘中保持运行" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
+            <Button x:Name="WorkspaceGithubButton" Grid.Column="2" Style="{StaticResource RunvokeGhostButtonStyle}" Width="26" Height="26" MinHeight="26" Padding="0" CornerRadius="3" Click="OpenGitHubButton_Click" ToolTipService.ToolTip="打开 GitHub 仓库" AutomationProperties.Name="在默认浏览器中打开 Runvoke GitHub 仓库">
+              <Viewbox Width="14" Height="14">
+                <Path Fill="{ThemeResource RunvokeSubtleBrush}" Data="M8 1.1a6.9 6.9 0 0 0-2.18 13.45c.35.06.48-.15.48-.34v-1.2c-1.95.42-2.36-.83-2.36-.83-.32-.81-.79-1.03-.79-1.03-.65-.44.05-.43.05-.43.72.05 1.1.74 1.1.74.64 1.1 1.68.78 2.08.6.06-.46.25-.78.46-.96-1.56-.18-3.2-.78-3.2-3.47 0-.77.27-1.4.73-1.89-.07-.18-.32-.9.07-1.87 0 0 .6-.19 1.96.72A6.7 6.7 0 0 1 8 3.62c.55 0 1.1.07 1.61.22 1.36-.91 1.96-.72 1.96-.72.39.97.14 1.69.07 1.87.46.49.73 1.12.73 1.89 0 2.7-1.65 3.29-3.22 3.46.25.22.48.65.48 1.31v1.94c0 .19.13.4.49.34A6.9 6.9 0 0 0 8 1.1Z" />
+              </Viewbox>
+            </Button>
+            <Button x:Name="WorkspaceUpdateButton" Grid.Column="3" Content="更新" Style="{StaticResource RunvokeOutlineButtonStyle}" MinWidth="0" MinHeight="26" Padding="7,0" FontSize="10" CornerRadius="3" Visibility="Collapsed" ToolTipService.ToolTip="发现新版本">
+              <Button.Flyout>
+                <Flyout Placement="TopEdgeAlignedRight">
+                  <StackPanel Width="260" Spacing="6">
+                    <TextBlock Text="发现新版本" FontSize="11" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                    <TextBlock x:Name="UpdateFlyoutVersion" FontSize="14" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+                    <TextBlock x:Name="UpdateFlyoutPreview" Text="预览版本可能包含未完成或不稳定的功能。" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeWarningBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                    <TextBlock x:Name="UpdateFlyoutNotes" FontSize="11" LineHeight="18" Foreground="{ThemeResource RunvokeMutedBrush}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Right" Margin="0,6,0,0">
+                      <Button Content="重新检查" Style="{StaticResource RunvokeOutlineButtonStyle}" FontSize="10" Click="FlyoutRecheckButton_Click" />
+                      <Button Content="下载并安装" Style="{StaticResource RunvokePrimaryButtonStyle}" FontSize="10" MinWidth="88" Click="FlyoutInstallButton_Click" />
+                    </StackPanel>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <TextBlock Grid.Column="4" Text="{x:Bind ViewModel.AppVersionText, Mode=OneWay}" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeSubtleBrush}" />
+          </Grid>
+        </Grid>
+
+        <Grid x:Name="ProjectPane" Grid.Column="2" SizeChanged="ProjectPane_SizeChanged">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
           </Grid.RowDefinitions>
-          <Grid>
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <Image Source="ms-appx:///Assets/Square44x44Logo.png" Width="32" Height="32" VerticalAlignment="Center" />
-              <StackPanel Spacing="4">
-                <TextBlock Text="Runvoke" Style="{StaticResource TitleTextBlockStyle}" />
-                <TextBlock Text="本地项目运行控制台" Opacity="0.7" />
-              </StackPanel>
-            </StackPanel>
-            <TextBox x:Name="ProjectSearchBox" PlaceholderText="搜索项目、目录或命令" Width="300" HorizontalAlignment="Right" TextChanged="ProjectSearchBox_TextChanged" />
-          </Grid>
-          <Grid Grid.Row="1" Margin="0,20,0,0">
+          <Border Grid.RowSpan="2" Background="{ThemeResource RunvokeCanvasBrush}" CornerRadius="10,0,0,10" IsHitTestVisible="False" />
+
+          <Grid Padding="40,22,40,24" ColumnSpacing="24">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition x:Name="WorkspaceSidebarColumn" Width="280" MinWidth="220" MaxWidth="420" />
-              <ColumnDefinition Width="10" />
-              <ColumnDefinition Width="*" MinWidth="420" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Border Grid.Column="0" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
-              <StackPanel Spacing="8">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
-                  <TextBlock Text="分组" FontWeight="SemiBold" VerticalAlignment="Center" />
-                  <Button Content="新建分组" Click="CreateGroupButton_Click" HorizontalAlignment="Right" Margin="12,0,0,0" />
-                  <Button Content="全部收起/展开" Click="ToggleAllGroupsButton_Click" Margin="8,0,0,0" />
+            <StackPanel>
+              <TextBlock Text="当前项目" Style="{StaticResource RunvokeKickerTextStyle}" />
+              <Grid Margin="0,8,0,0">
+                <TextBlock Text="{x:Bind ViewModel.SelectedProjectName, Mode=OneWay}" FontSize="31" FontFamily="Microsoft YaHei UI" FontWeight="Bold" Foreground="{ThemeResource RunvokeInkBrush}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
+              </Grid>
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,8,0,4" Visibility="{x:Bind ViewModel.GitBranchVisibility, Mode=OneWay}">
+                  <Viewbox Width="14" Height="14" VerticalAlignment="Center">
+                    <Canvas Width="16" Height="16">
+                      <Path Stroke="{ThemeResource RunvokeAccentStrongBrush}" StrokeThickness="1.25" StrokeLineJoin="Round" Data="M4 2.5 L4 10.7 A2.3 2.3 0 1 0 5.5 8.55 L5.5 6.4 L9.7 6.4 A2.3 2.3 0 1 1 8.2 8.55" />
+                      <Ellipse Canvas.Left="2.5" Canvas.Top="1" Width="3" Height="3" Stroke="{ThemeResource RunvokeAccentStrongBrush}" StrokeThickness="1.25" />
+                      <Ellipse Canvas.Left="10.5" Canvas.Top="9.2" Width="3" Height="3" Stroke="{ThemeResource RunvokeAccentStrongBrush}" StrokeThickness="1.25" />
+                    </Canvas>
+                  </Viewbox>
+                  <TextBlock Text="分支" FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                  <Button Style="{StaticResource RunvokeBareButtonStyle}" Click="CopyGitBranchButton_Click" ToolTipService.ToolTip="复制分支名" Padding="3,1">
+                    <TextBlock Text="{x:Bind ViewModel.GitBranchName, Mode=OneWay}" FontSize="11" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeAccentStrongBrush}" MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                  </Button>
+                  <TextBlock VerticalAlignment="Center" FontSize="10" Foreground="{ThemeResource RunvokeMutedBrush}">
+                    <Run Text="{x:Bind ViewModel.GitStagedText, Mode=OneWay}" FontFamily="{StaticResource RunvokeMonoFont}" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource RunvokeAccentStrongBrush}" /><Run Text=" 暂存 · " /><Run Text="{x:Bind ViewModel.GitUnstagedText, Mode=OneWay}" FontFamily="{StaticResource RunvokeMonoFont}" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource RunvokeWarningBrush}" /><Run Text=" 未暂存" />
+                  </TextBlock>
                 </StackPanel>
-                <ListView ItemsSource="{x:Bind ViewModel.Groups, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedGroup, Mode=TwoWay}" MaxHeight="150">
-                  <ListView.ItemTemplate>
-                    <DataTemplate>
-                      <Grid AllowDrop="True" DragOver="Group_DragOver" Drop="Group_Drop">
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="*" />
-                          <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
-                          <TextBlock Text="{Binding CountLabel}" Opacity="0.55" FontFamily="Cascadia Mono" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                          <Button Content="切换" Tag="{Binding}" Click="ToggleGroupButton_Click" />
-                          <Button Content="重命名" Tag="{Binding}" Click="RenameGroupButton_Click" />
-                          <Button Content="删除" Tag="{Binding}" Click="DeleteGroupButton_Click" />
-                        </StackPanel>
-                      </Grid>
-                    </DataTemplate>
-                  </ListView.ItemTemplate>
-                </ListView>
-                <Border AllowDrop="True" DragOver="Ungrouped_DragOver" Drop="Ungrouped_Drop" Padding="6" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="1" CornerRadius="4">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="UngroupedToggleButton" Content="展开" Click="ToggleUngroupedButton_Click" />
-                    <TextBlock Text="未分组（拖到这里）" Opacity="0.7" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Border>
-                <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,8,0,0">
-                  <TextBlock Text="项目" FontWeight="SemiBold" />
-                  <TextBlock Text="{x:Bind ViewModel.ProjectCountSummary, Mode=OneWay}" Opacity="0.6" />
-                </StackPanel>
-                <ListView x:Name="ProjectListView" ItemsSource="{x:Bind ViewModel.VisibleProjects, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedProject, Mode=TwoWay}" CanDragItems="True" CanReorderItems="True" AllowDrop="True" DragItemsStarting="ProjectList_DragItemsStarting" DragItemsCompleted="ProjectList_DragItemsCompleted">
-                  <ListView.ItemTemplate>
-                    <DataTemplate>
-                      <StackPanel Padding="4" Spacing="2" ContextRequested="Project_ContextRequested">
-                        <TextBlock Text="{Binding GroupLabel}" FontSize="11" Opacity="0.55" Margin="0,5,0,1" />
-                        <StackPanel.ContextFlyout>
-                          <MenuFlyout>
-                            <MenuFlyoutItem Text="编辑项目" Tag="{Binding}" Click="ProjectContextEdit_Click" />
-                            <MenuFlyoutItem Text="打开项目目录" Tag="{Binding}" Click="ProjectContextOpen_Click" />
-                            <MenuFlyoutItem Text="移动到分组…" Tag="{Binding}" Click="ProjectContextMove_Click" />
-                            <MenuFlyoutItem Text="删除项目" Tag="{Binding}" Click="ProjectContextDelete_Click" />
-                          </MenuFlyout>
-                        </StackPanel.ContextFlyout>
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                          <TextBlock Text="●" Foreground="{ThemeResource RunvokeAccentBrush}" Opacity="0.8" />
-                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
-                        </StackPanel>
-                        <Grid>
-                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                          <TextBlock Text="{Binding Directory}" Opacity="0.65" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
-                          <TextBlock Grid.Column="1" Text="{Binding PortLabel}" Margin="6,0,0,0" Opacity="0.7" FontFamily="Cascadia Mono" />
-                        </Grid>
-                        <TextBlock Text="{Binding StatusLabel}" Opacity="0.8" FontSize="11" />
-                      </StackPanel>
-                    </DataTemplate>
-                  </ListView.ItemTemplate>
-                </ListView>
-                <TextBlock Text="{x:Bind ViewModel.ProjectListEmptyText, Mode=OneWay}" Visibility="{x:Bind ViewModel.ProjectListEmptyVisibility, Mode=OneWay}" Opacity="0.6" Padding="6" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Content="上移" Click="MoveProjectUpButton_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-                  <Button Content="下移" Click="MoveProjectDownButton_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-                </StackPanel>
-                <TextBox x:Name="TemporaryCommandTextBox" PlaceholderText="输入一次性临时命令，例如 pnpm build" />
-                <Button Content="运行临时命令" Click="RunTemporaryCommandButton_Click" HorizontalAlignment="Left" />
-                <Button Content="添加项目" Click="AddProjectButton_Click" Margin="0,8,0,0" />
-                <Border Margin="0,10,0,0" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="设置" Click="OpenSettingsButton_Click" />
-                    <Button x:Name="WorkspaceGithubButton" Content="GitHub" Click="OpenGitHubButton_Click" Visibility="Visible" />
-                    <Button x:Name="WorkspaceUpdateButton" Content="更新" Click="OpenUpdateButton_Click" Visibility="Collapsed" />
-                  </StackPanel>
-                </Border>
-              </StackPanel>
-            </Border>
-            <Button Grid.Column="1" Width="10" Padding="0" Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" PointerPressed="WorkspaceSplitter_PointerPressed" PointerMoved="WorkspaceSplitter_PointerMoved" PointerReleased="WorkspaceSplitter_PointerReleased" PointerCaptureLost="WorkspaceSplitter_PointerCaptureLost" KeyDown="WorkspaceSplitter_KeyDown" ToolTipService.ToolTip="拖动调整侧栏宽度">
-              <Border Width="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" HorizontalAlignment="Center" />
-            </Button>
-            <Border Grid.Column="2" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
-              <StackPanel Spacing="12">
-                <TextBlock Text="当前项目" Opacity="0.55" FontFamily="Cascadia Mono" FontSize="11" />
-                <Grid>
-                  <TextBlock Text="{x:Bind ViewModel.SelectedProjectName, Mode=OneWay}" Style="{StaticResource SubtitleTextBlockStyle}" />
-                  <TextBlock Text="{x:Bind ViewModel.ActiveRunSummary, Mode=OneWay}" HorizontalAlignment="Right" VerticalAlignment="Center" Opacity="0.65" />
-                </Grid>
-                <Button Content="编辑项目" Click="EditProjectButton_Click" HorizontalAlignment="Left" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-                <Button Content="删除项目" Click="DeleteProjectButton_Click" HorizontalAlignment="Left" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-                <Button Content="{x:Bind ViewModel.ProjectDirectoryText, Mode=OneWay}" Click="CopyProjectPathButton_Click" HorizontalAlignment="Left" MaxWidth="620" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
-                <TextBlock Text="{x:Bind ViewModel.ProjectPortText, Mode=OneWay}" Visibility="{x:Bind ViewModel.ProjectPortVisibility, Mode=OneWay}" Opacity="0.65" FontFamily="Cascadia Mono" />
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                  <Button Content="复制路径" Click="CopyProjectPathButton_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-                  <Button Content="打开文件夹" Click="OpenProjectDirectoryButton_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-                  <Button Content="VS Code" Click="OpenProjectInCodeButton_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-                  <ItemsControl ItemsSource="{x:Bind ViewModel.OpenSources, Mode=OneWay}">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="8" /></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate>
-                        <Button Content="{Binding Name}" Tag="{Binding}" Click="OpenSourceButton_Click" />
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Content="{x:Bind ViewModel.GitBranchText, Mode=OneWay}" Click="CopyGitBranchButton_Click" HorizontalAlignment="Left" FontFamily="Cascadia Mono" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-                  <Button Content="{x:Bind ViewModel.GitStatusText, Mode=OneWay}" Click="CopyGitStatusButton_Click" HorizontalAlignment="Left" FontFamily="Cascadia Mono" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-                </StackPanel>
-                <TextBlock Text="选择一个项目开始管理任务。" Opacity="0.7" />
-                <TextBlock Text="常驻服务和一次性任务可以同时运行，日志会按运行实例分别保留。" TextWrapping="Wrap" Opacity="0.7" />
-                <TextBlock Text="任务" FontWeight="SemiBold" Margin="0,8,0,0" />
-                <TextBlock Text="{x:Bind ViewModel.SelectedTasksEmptyText, Mode=OneWay}" Visibility="{x:Bind ViewModel.SelectedTasksEmptyVisibility, Mode=OneWay}" Opacity="0.65" TextWrapping="Wrap" />
-                <ListView ItemsSource="{x:Bind ViewModel.SelectedTasks, Mode=OneWay}" MaxHeight="220">
-                  <ListView.ItemTemplate>
-                    <DataTemplate>
-                      <Grid Padding="0,4">
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="*" />
-                          <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="2">
-                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                          <TextBlock Text="{Binding Command}" Opacity="0.65" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
-                          <TextBlock Text="{Binding ModeText}" Opacity="0.55" FontSize="11" />
-                          <TextBlock Text="{Binding RuntimeStateText}" Opacity="0.75" FontSize="11" />
-                        </StackPanel>
-                        <Button Grid.Column="1" Content="{Binding ActionText}" Tag="{Binding}" Click="StartTaskButton_Click" />
-                      </Grid>
-                    </DataTemplate>
-                  </ListView.ItemTemplate>
-                </ListView>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Content="停止当前任务" Click="StopButton_Click" IsEnabled="{x:Bind ViewModel.CanStop, Mode=OneWay}" />
-                </StackPanel>
-                <TextBlock Text="运行实例" FontWeight="SemiBold" Margin="0,12,0,0" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Content="停止全部活动任务" Click="StopAllButton_Click" HorizontalAlignment="Left" />
-                  <Button Content="清除已结束" Click="ClearInactiveRunsButton_Click" HorizontalAlignment="Left" />
-                </StackPanel>
-                <ListView ItemsSource="{x:Bind ViewModel.VisibleRuns, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedRun, Mode=TwoWay}" MaxHeight="160">
-                  <ListView.ItemTemplate>
-                    <DataTemplate>
-                      <Grid Padding="0,3">
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="*" />
-                          <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                          <TextBlock Text="{Binding TaskName}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
-                          <TextBlock Text="{Binding StateText}" Opacity="0.7" />
-                          <TextBlock Text="{Binding ExitCodeText}" Opacity="0.55" FontFamily="Cascadia Mono" />
-                        </StackPanel>
-                        <Button Grid.Column="1" Content="移除" Tag="{Binding}" Click="RemoveRunButton_Click" IsEnabled="{Binding CanRemove}" />
-                      </Grid>
-                    </DataTemplate>
-                  </ListView.ItemTemplate>
-                </ListView>
-                <TextBlock Text="日志" FontWeight="SemiBold" Margin="0,8,0,0" />
-                <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Button Content="全部" Tag="all" Click="LogFilterButton_Click" />
-                    <Button Content="stdout" Tag="stdout" Click="LogFilterButton_Click" />
-                    <Button Content="stderr" Tag="stderr" Click="LogFilterButton_Click" />
-                    <Button Content="复制日志" Click="CopyLogsButton_Click" />
-                    <Button Content="清空日志" Click="ClearLogsButton_Click" />
-                    <Button Content="打开链接" Click="OpenLogLinkButton_Click" IsEnabled="{x:Bind ViewModel.CanOpenLogLink, Mode=OneWay}" />
-                    <Button Content="定位本地地址" Click="OpenLocalLogLinkButton_Click" IsEnabled="{x:Bind ViewModel.CanOpenLocalLogLink, Mode=OneWay}" />
-                    <Button Content="复制链接" Click="CopyLogLinkButton_Click" IsEnabled="{x:Bind ViewModel.CanOpenLogLink, Mode=OneWay}" />
-                    <CheckBox x:Name="AutoScrollCheckBox" Content="自动滚动" IsChecked="True" VerticalAlignment="Center" />
-                  </StackPanel>
-                </ScrollViewer>
-                <ListView x:Name="LogListView" ItemsSource="{x:Bind ViewModel.VisibleLogLines, Mode=OneWay}" MaxHeight="260" SelectionMode="None" Background="{ThemeResource RunvokeTerminalBrush}" Foreground="{ThemeResource RunvokeTerminalInkBrush}" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto">
-                  <ListView.ItemTemplate>
-                    <DataTemplate>
-                      <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="{Binding Stream}" Foreground="{ThemeResource RunvokeTerminalMutedBrush}" Opacity="0.9" FontFamily="Cascadia Mono" Width="54" />
-                        <TextBlock Text="{Binding TimestampText}" Foreground="{ThemeResource RunvokeTerminalMutedBrush}" Opacity="0.75" FontFamily="Cascadia Mono" Width="58" />
-                        <ItemsControl ItemsSource="{Binding Segments}">
-                          <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
-                          </ItemsControl.ItemsPanel>
-                          <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                              <Button Content="{Binding Text}" Tag="{Binding Url}" Click="LogSegmentButton_Click" IsEnabled="{Binding IsLink}" ToolTipService.ToolTip="{Binding Url}" Padding="0" Margin="0" Background="Transparent" BorderThickness="0" Foreground="{ThemeResource RunvokeTerminalLinkBrush}" FontFamily="Cascadia Mono" HorizontalAlignment="Left" />
-                            </DataTemplate>
-                          </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                      </StackPanel>
-                    </DataTemplate>
-                  </ListView.ItemTemplate>
-                </ListView>
-                <TextBlock Text="{x:Bind ViewModel.LogEmptyText, Mode=OneWay}" Visibility="{x:Bind ViewModel.LogEmptyVisibility, Mode=OneWay}" Opacity="0.6" TextWrapping="Wrap" Padding="6,12" />
-              </StackPanel>
-            </Border>
-          </Grid>
-          <Border x:Name="EmptyWorkspaceView" Grid.Row="1" Margin="32" Padding="32" Visibility="Collapsed" Background="{ThemeResource RunvokeSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="32">
-              <StackPanel Width="300" Spacing="12" VerticalAlignment="Center">
-                <TextBlock Text="工作区 / 00" Opacity="0.6" FontFamily="Cascadia Mono" />
-                <TextBlock Text="让第一个项目开始运行。" Style="{StaticResource TitleTextBlockStyle}" />
-                <TextBlock Text="从本地目录开始，把启动命令、运行状态和日志收进同一个工作台。" TextWrapping="Wrap" Opacity="0.7" />
-                <Button Content="添加本地项目" Click="AddProjectButton_Click" HorizontalAlignment="Left" />
-              </StackPanel>
-              <Border Width="300" Padding="16" Background="{ThemeResource RunvokeCanvasBrush}" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="1" CornerRadius="6">
-                <StackPanel Spacing="10" FontFamily="Cascadia Mono">
-                  <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="● ● ●" Foreground="{ThemeResource RunvokeAccentBrush}" />
-                    <TextBlock Text="  workspace.queue" Opacity="0.7" />
-                  </StackPanel>
-                  <TextBlock Text="$ runvoke add" Foreground="{ThemeResource RunvokeAccentBrush}" />
-                  <TextBlock Text="01  选择项目目录     待命" Opacity="0.7" />
-                  <TextBlock Text="02  设置启动命令     待命" Opacity="0.7" />
-                  <TextBlock Text="03  进入后台运行     待命" Opacity="0.7" />
-                  <TextBlock Text="QUEUE                 0 / 3" Opacity="0.55" />
-                </StackPanel>
-              </Border>
+              <Button Style="{StaticResource RunvokeBareButtonStyle}" Click="CopyProjectPathButton_Click" HorizontalAlignment="Left" MaxWidth="680" ToolTipService.ToolTip="复制项目路径">
+                <TextBlock Text="{x:Bind ViewModel.ProjectDirectoryText, Mode=OneWay}" FontSize="12" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeMutedBrush}" TextTrimming="CharacterEllipsis" />
+              </Button>
             </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Top" Margin="0,5,0,0">
+              <Button Style="{StaticResource RunvokeGhostButtonStyle}" MinHeight="34" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="9">
+                  <TextBlock Text="打开项目" />
+                  <FontIcon Glyph="&#xE70D;" FontSize="9" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+                </StackPanel>
+                <Button.Flyout>
+                  <MenuFlyout x:Name="OpenProjectMenu" Placement="BottomEdgeAlignedRight" Opening="OpenProjectMenu_Opening" />
+                </Button.Flyout>
+              </Button>
+              <Button Content="编辑" Style="{StaticResource RunvokeGhostButtonStyle}" MinHeight="34" Click="EditProjectButton_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+              <Button Content="删除" Style="{StaticResource RunvokeGhostButtonStyle}" MinHeight="34" Click="DeleteProjectButton_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+            </StackPanel>
+          </Grid>
+
+          <ScrollViewer x:Name="ProjectScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" VerticalScrollMode="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" SizeChanged="ProjectScroll_SizeChanged">
+          <Grid x:Name="ProjectContentGrid">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <StackPanel x:Name="TaskSection" Margin="40,0" Padding="0,20,0,22" SizeChanged="TaskSection_SizeChanged" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,1,0,1">
+            <Grid Margin="0,0,0,15">
+              <StackPanel Spacing="5">
+                <TextBlock Text="项目任务" Style="{StaticResource RunvokeKickerTextStyle}" />
+                <TextBlock Text="选择要执行的命令" FontSize="16" FontFamily="Microsoft YaHei UI" FontWeight="Bold" Foreground="{ThemeResource RunvokeInkBrush}" />
+              </StackPanel>
+              <Button Content="管理任务" Style="{StaticResource RunvokeLinkButtonStyle}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Click="EditProjectButton_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+            </Grid>
+            <TextBlock Text="{x:Bind ViewModel.SelectedTasksEmptyText, Mode=OneWay}" Visibility="{x:Bind ViewModel.SelectedTasksEmptyVisibility, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource RunvokeMutedBrush}" TextWrapping="Wrap" />
+            <Grid x:Name="TaskDeckPanel" SizeChanged="TaskDeckPanel_SizeChanged">
+              <Grid.Resources>
+  <DataTemplate x:Key="TaskCardTemplate">
+                    <Button Style="{StaticResource RunvokeCardButtonStyle}" Tag="{Binding}" Click="StartTaskButton_Click" Padding="0" MinHeight="0" Height="42" CornerRadius="5" VerticalContentAlignment="Stretch" AutomationProperties.Name="{Binding ActionHint}">
+                      <Grid>
+                        <!-- Active marker: a short accent rail on the leading edge instead of recolouring the whole card. -->
+                        <Border Width="3" HorizontalAlignment="Left" Margin="0,9" CornerRadius="0,2,2,0" Background="{ThemeResource RunvokeAccentBrush}" Visibility="{Binding ActiveVisibility}" />
+                        <!-- Single compact row: action · name · command · state, so several tasks stay a slim strip. -->
+                        <Grid Padding="9,0,10,0" ColumnSpacing="9" VerticalAlignment="Center">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <Grid Width="24" Height="24" VerticalAlignment="Center">
+                            <Border CornerRadius="12" Background="{ThemeResource RunvokeAccentSoftBrush}" Visibility="{Binding IdleVisibility}" />
+                            <Border CornerRadius="12" Background="{ThemeResource RunvokeDangerSoftBrush}" Visibility="{Binding ActiveVisibility}" />
+                            <Polygon Points="0,0 7,4.5 0,9" Margin="2,0,0,0" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="{ThemeResource RunvokeAccentStrongBrush}" Visibility="{Binding IdleVisibility}" />
+                            <Rectangle Width="8" Height="8" RadiusX="1.5" RadiusY="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="{ThemeResource RunvokeDangerBrush}" Visibility="{Binding ActiveVisibility}" />
+                          </Grid>
+                          <TextBlock Grid.Column="1" MaxWidth="150" VerticalAlignment="Center" Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeInkBrush}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
+                          <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="{Binding Command}" FontSize="11" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeMutedBrush}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
+                          <!-- Idle: task kind. Active: run state with a coloured dot (text keeps it readable without colour). -->
+                          <Border Grid.Column="3" Padding="6,1" CornerRadius="3" VerticalAlignment="Center" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineBrush}" Visibility="{Binding IdleVisibility}">
+                            <TextBlock Text="{Binding KindLabel}" FontSize="10" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                          </Border>
+                          <Border Grid.Column="3" Padding="7,2,8,2" CornerRadius="9" VerticalAlignment="Center" Background="{ThemeResource RunvokeAccentSoftBrush}" Visibility="{Binding ActiveVisibility}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                              <Ellipse Width="6" Height="6" VerticalAlignment="Center" Fill="{ThemeResource RunvokeAccentBrush}" Visibility="{Binding RunningDotVisibility}" />
+                              <Ellipse Width="6" Height="6" VerticalAlignment="Center" Fill="{ThemeResource RunvokeWarningBrush}" Visibility="{Binding PendingDotVisibility}" />
+                              <TextBlock Text="{Binding ActiveStateText}" FontSize="10" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+                            </StackPanel>
+                          </Border>
+                        </Grid>
+                      </Grid>
+                    </Button>
+                  </DataTemplate>
+              </Grid.Resources>
+              <Grid x:Name="TaskGridPanel" ColumnSpacing="8" RowSpacing="8" />
+            </Grid>
+            <Border Margin="0,10,0,0" Height="40" Padding="12,0,5,0" CornerRadius="5" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="1" Background="{ThemeResource RunvokeSurfaceBrush}">
+              <Border.Resources>
+                <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+              </Border.Resources>
+              <Grid ColumnSpacing="8" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="$" FontFamily="{StaticResource RunvokeMonoFont}" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+                <!-- Zero padding/min height so the text line itself is centred by the grid rather than top-aligned in the default 32px box. -->
+                <TextBox x:Name="TemporaryCommandTextBox" Grid.Column="1" PlaceholderText="输入一次性临时命令，例如 pnpm build" FontFamily="{StaticResource RunvokeMonoFont}" FontSize="11" BorderThickness="0" Padding="0" MinHeight="0" VerticalAlignment="Center" VerticalContentAlignment="Center" Foreground="{ThemeResource RunvokeInkBrush}" KeyDown="TemporaryCommandTextBox_KeyDown" AutomationProperties.Name="临时命令" />
+                <Button Grid.Column="2" Content="执行" Style="{StaticResource RunvokePrimaryButtonStyle}" MinHeight="0" Height="28" Padding="14,0" FontSize="11" CornerRadius="4" VerticalAlignment="Center" Click="RunTemporaryCommandButton_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+              </Grid>
+            </Border>
+          </StackPanel>
+
+          <Border x:Name="WorkbenchBorder" Grid.Row="1" MinHeight="380" Margin="40,24,40,30" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="1" Background="{ThemeResource RunvokeSurfaceBrush}">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="196" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <Grid Background="{ThemeResource RunvokeRunPanelBrush}" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,1,0">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="47" />
+                  <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid Padding="14,0" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,0,1">
+                  <TextBlock Text="运行记录" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                  <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Content="清除已结束" Style="{StaticResource RunvokeBareButtonStyle}" FontSize="10" Padding="3,4" Click="ClearInactiveRunsButton_Click" Visibility="{x:Bind ViewModel.ClearRunsVisibility, Mode=OneWay}" />
+                    <Border MinWidth="20" Height="20" Background="{ThemeResource RunvokeAccentSoftBrush}">
+                      <TextBlock Text="{x:Bind ViewModel.VisibleRunCountText, Mode=OneWay}" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+                    </Border>
+                  </StackPanel>
+                </Grid>
+                <ListView Grid.Row="1" ItemsSource="{x:Bind ViewModel.VisibleRuns, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedRun, Mode=TwoWay}">
+                  <ListView.Resources>
+                    <ResourceDictionary>
+                      <ResourceDictionary.ThemeDictionaries>
+                        <ResourceDictionary x:Key="Light">
+                          <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#99FFFDF9" />
+                          <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#CCE5EDE3" />
+                          <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#E5EDE3" />
+                          <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#DDE9DA" />
+                          <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#D3E1D0" />
+                          <SolidColorBrush x:Key="ListViewItemForegroundPointerOver" Color="#302D29" />
+                          <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="#302D29" />
+                          <SolidColorBrush x:Key="ListViewItemForegroundSelectedPointerOver" Color="#302D29" />
+                          <SolidColorBrush x:Key="ListViewItemForegroundSelectedPressed" Color="#302D29" />
+                          <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#637E68" />
+                        </ResourceDictionary>
+                        <ResourceDictionary x:Key="Dark">
+                          <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#14FFFFFF" />
+                          <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#1FFFFFFF" />
+                          <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#263A2A" />
+                          <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#2E4531" />
+                          <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#34503A" />
+                          <SolidColorBrush x:Key="ListViewItemForegroundPointerOver" Color="#EDF0EA" />
+                          <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="#EDF0EA" />
+                          <SolidColorBrush x:Key="ListViewItemForegroundSelectedPointerOver" Color="#EDF0EA" />
+                          <SolidColorBrush x:Key="ListViewItemForegroundSelectedPressed" Color="#EDF0EA" />
+                          <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#8DB38F" />
+                        </ResourceDictionary>
+                      </ResourceDictionary.ThemeDictionaries>
+                    </ResourceDictionary>
+                  </ListView.Resources>
+                  <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                      <Setter Property="Padding" Value="0" />
+                      <Setter Property="MinHeight" Value="54" />
+                      <Setter Property="Margin" Value="0" />
+                      <Setter Property="CornerRadius" Value="0" />
+                      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                  </ListView.ItemContainerStyle>
+                  <ListView.ItemTemplate>
+                    <DataTemplate>
+                      <Grid Padding="11,8,6,8" ColumnSpacing="8" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,0,1">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="10" />
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="Auto" />
+                          <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid VerticalAlignment="Center">
+                          <Ellipse Width="7" Height="7" Fill="{ThemeResource RunvokeIdleDotBrush}" Visibility="{Binding IdleDotVisibility}" />
+                          <Ellipse Width="7" Height="7" Fill="{ThemeResource RunvokeAccentBrush}" Visibility="{Binding AccentDotVisibility}" />
+                          <Ellipse Width="7" Height="7" Fill="{ThemeResource RunvokeWarningBrush}" Visibility="{Binding WarningDotVisibility}" />
+                          <Ellipse Width="7" Height="7" Fill="{ThemeResource RunvokeDangerBrush}" Visibility="{Binding DangerDotVisibility}" />
+                        </Grid>
+                        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding TaskName}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeInkBrush}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
+                          <TextBlock Text="{Binding StateText}" FontSize="10" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="{Binding TimeText}" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeSubtleBrush}" />
+                        <Button Grid.Column="3" Style="{StaticResource RunvokeGhostButtonStyle}" Width="24" MinHeight="24" Padding="0" CornerRadius="3" Tag="{Binding}" Click="RemoveRunButton_Click" Visibility="{Binding RemoveVisibility}" ToolTipService.ToolTip="移除运行记录" AutomationProperties.Name="移除运行记录">
+                          <FontIcon Glyph="&#xE711;" FontSize="9" />
+                        </Button>
+                      </Grid>
+                    </DataTemplate>
+                  </ListView.ItemTemplate>
+                </ListView>
+                <TextBlock Grid.Row="1" Text="运行任务后会显示在这里" Margin="14,24" FontSize="11" Foreground="{ThemeResource RunvokeMutedBrush}" TextWrapping="Wrap" IsHitTestVisible="False" Visibility="{x:Bind ViewModel.RunListEmptyVisibility, Mode=OneWay}" />
+              </Grid>
+
+              <Grid Grid.Column="1" Background="{ThemeResource RunvokeTerminalBrush}">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="52" />
+                  <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid Padding="18,0,10,0" ColumnSpacing="16" Background="{ThemeResource RunvokeTerminalBarBrush}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center" MaxWidth="220">
+                    <TextBlock Text="{x:Bind ViewModel.TerminalTitle, Mode=OneWay}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeTerminalInkBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+                    <TextBlock Text="{x:Bind ViewModel.TerminalStateText, Mode=OneWay}" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeTerminalMutedBrush}" />
+                  </StackPanel>
+                  <ScrollViewer Grid.Column="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" HorizontalAlignment="Right" Visibility="{x:Bind ViewModel.LogControlsVisibility, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                      <Border Padding="3" CornerRadius="4" Background="#2E000000">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                          <Button x:Name="LogFilterAllButton" Content="全部" Tag="all" Style="{StaticResource RunvokeTerminalButtonStyle}" Padding="7,0" Click="LogFilterButton_Click" />
+                          <Button x:Name="LogFilterStdoutButton" Content="stdout" Tag="stdout" Style="{StaticResource RunvokeTerminalButtonStyle}" Padding="7,0" Click="LogFilterButton_Click" />
+                          <Button x:Name="LogFilterStderrButton" Content="stderr" Tag="stderr" Style="{StaticResource RunvokeTerminalButtonStyle}" Padding="7,0" Click="LogFilterButton_Click" />
+                        </StackPanel>
+                      </Border>
+                      <Border Padding="3" CornerRadius="4" Background="#24000000">
+                        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                          <Button Style="{StaticResource RunvokeTerminalIconButtonStyle}" Click="CopyLogsButton_Click" ToolTipService.ToolTip="复制当前日志" AutomationProperties.Name="复制当前日志">
+                            <Viewbox Width="14" Height="14">
+                              <Canvas Width="24" Height="24">
+                                <Path Stroke="{ThemeResource RunvokeTerminalControlBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M8 8 H18 A1 1 0 0 1 19 9 V19 A1 1 0 0 1 18 20 H8 A1 1 0 0 1 7 19 V9 A1 1 0 0 1 8 8 Z" />
+                                <Path Stroke="{ThemeResource RunvokeTerminalControlBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M6 16 H5 A1 1 0 0 1 4 15 V5 A1 1 0 0 1 5 4 H15 A1 1 0 0 1 16 5 V6" />
+                              </Canvas>
+                            </Viewbox>
+                          </Button>
+                          <Button Style="{StaticResource RunvokeTerminalIconButtonStyle}" Click="OpenLocalLogLinkButton_Click" Visibility="{x:Bind ViewModel.LocalLogLinkVisibility, Mode=OneWay}" ToolTipService.ToolTip="定位本地地址" AutomationProperties.Name="定位本地地址">
+                            <Viewbox Width="14" Height="14">
+                              <Canvas Width="24" Height="24">
+                                <Ellipse Canvas.Left="5" Canvas.Top="5" Width="14" Height="14" Stroke="{ThemeResource RunvokeTerminalControlBrush}" StrokeThickness="1.8" />
+                                <Ellipse Canvas.Left="10" Canvas.Top="10" Width="4" Height="4" Stroke="{ThemeResource RunvokeTerminalControlBrush}" StrokeThickness="1.8" />
+                                <Path Stroke="{ThemeResource RunvokeTerminalControlBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M12 2 V5 M12 19 V22 M2 12 H5 M19 12 H22" />
+                              </Canvas>
+                            </Viewbox>
+                          </Button>
+                          <ToggleButton x:Name="AutoScrollCheckBox" IsChecked="True" Style="{StaticResource RunvokeTerminalToggleStyle}" Checked="AutoScrollCheckBox_Changed" Unchecked="AutoScrollCheckBox_Changed" ToolTipService.ToolTip="自动滚动" AutomationProperties.Name="自动滚动">
+                            <Viewbox Width="14" Height="14">
+                              <Canvas Width="24" Height="24">
+                                <Path x:Name="AutoScrollIconPath" Stroke="{Binding Foreground, ElementName=AutoScrollCheckBox}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M12 4 V15 M8 11 L12 15 L16 11 M5 20 H19" />
+                              </Canvas>
+                            </Viewbox>
+                          </ToggleButton>
+                          <Button Style="{StaticResource RunvokeTerminalIconButtonStyle}" Click="StopButton_Click" Visibility="{x:Bind ViewModel.StopRunVisibility, Mode=OneWay}" ToolTipService.ToolTip="停止任务" AutomationProperties.Name="停止任务">
+                            <Viewbox Width="14" Height="14">
+                              <Canvas Width="24" Height="24">
+                                <Rectangle Canvas.Left="7" Canvas.Top="7" Width="10" Height="10" RadiusX="1" RadiusY="1" Stroke="{ThemeResource RunvokeTerminalControlBrush}" StrokeThickness="1.8" />
+                              </Canvas>
+                            </Viewbox>
+                          </Button>
+                          <Button Style="{StaticResource RunvokeTerminalIconButtonStyle}" Click="ClearLogsButton_Click" ToolTipService.ToolTip="清空日志" AutomationProperties.Name="清空日志">
+                            <Viewbox Width="14" Height="14">
+                              <Canvas Width="24" Height="24">
+                                <Path Stroke="{ThemeResource RunvokeTerminalControlBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M4 7 H20 M9 7 V4 H15 V7 M7 7 L8 20 H16 L17 7 M10 11 V17 M14 11 V17" />
+                              </Canvas>
+                            </Viewbox>
+                          </Button>
+                        </StackPanel>
+                      </Border>
+                    </StackPanel>
+                  </ScrollViewer>
+                </Grid>
+                <ListView x:Name="LogListView" Loaded="LogList_Loaded" Grid.Row="1" Padding="0,13" ItemsSource="{x:Bind ViewModel.VisibleLogLines, Mode=OneWay}" SelectionMode="None" IsItemClickEnabled="False">
+                  <ListView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <ItemsStackPanel ItemsUpdatingScrollMode="KeepItemsInView" />
+                    </ItemsPanelTemplate>
+                  </ListView.ItemsPanel>
+                  <ListView.ItemContainerTransitions><TransitionCollection /></ListView.ItemContainerTransitions>
+                  <ListView.Resources>
+                    <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#09FFFFFF" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#09FFFFFF" />
+                  </ListView.Resources>
+                  <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                      <Setter Property="Padding" Value="18,3" />
+                      <Setter Property="MinHeight" Value="24" />
+                      <Setter Property="Margin" Value="0" />
+                      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                      <Setter Property="IsTabStop" Value="False" />
+                    </Style>
+                  </ListView.ItemContainerStyle>
+                  <ListView.ItemTemplate>
+                    <DataTemplate>
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="78" />
+                          <ColumnDefinition Width="60" />
+                          <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding TimestampText}" FontSize="11" LineHeight="18" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeTerminalMutedBrush}" Opacity="0.8" />
+                        <TextBlock Grid.Column="1" Text="{Binding StreamLabel}" FontSize="10" LineHeight="18" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeTerminalMutedBrush}" />
+                        <TextBlock Grid.Column="2" FontSize="11" LineHeight="18" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeTerminalInkBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" Tag="{Binding Segments}" Loaded="LogText_Loaded" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListView.ItemTemplate>
+                </ListView>
+                <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="7" IsHitTestVisible="False" Visibility="{x:Bind ViewModel.LogEmptyVisibility, Mode=OneWay}">
+                  <TextBlock Text="{x:Bind ViewModel.LogEmptyText, Mode=OneWay}" FontSize="14" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeTerminalInkBrush}" />
+                  <TextBlock Text="{x:Bind ViewModel.LogEmptyNote, Mode=OneWay}" FontSize="11" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeTerminalMutedBrush}" />
+                </StackPanel>
+              </Grid>
+            </Grid>
           </Border>
           </Grid>
-          <Grid x:Name="SettingsView" Padding="32" Visibility="Collapsed">
+          </ScrollViewer>
+        </Grid>
+
+        <Border x:Name="EmptyWorkspaceView" Grid.Column="2" Visibility="Collapsed" Background="{ThemeResource RunvokeCanvasBrush}" CornerRadius="10,0,0,10">
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="48">
+            <StackPanel Width="300" Spacing="14" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Ellipse Width="7" Height="7" Fill="{ThemeResource RunvokeAccentBrush}" VerticalAlignment="Center" />
+                <TextBlock Text="工作区 / 00" FontSize="11" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeMutedBrush}" />
+              </StackPanel>
+              <TextBlock FontFamily="Georgia, Microsoft YaHei UI" FontSize="38" FontWeight="SemiBold" LineHeight="48" Foreground="{ThemeResource RunvokeInkBrush}" TextWrapping="Wrap">
+                <Run Text="让第一个项目" /><LineBreak /><Run Text="开始运行。" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+              </TextBlock>
+              <TextBlock Text="从一个本地目录开始，把启动命令、运行状态和日志收进同一个工作台。" FontSize="13" LineHeight="24" TextWrapping="Wrap" Foreground="{ThemeResource RunvokeMutedBrush}" />
+              <Button Content="+  添加本地项目" Style="{StaticResource RunvokePrimaryButtonStyle}" MinHeight="42" Padding="18,0" FontSize="13" HorizontalAlignment="Left" Margin="0,8,0,0" Click="AddProjectButton_Click" />
+            </StackPanel>
+            <Border Width="300" VerticalAlignment="Center" CornerRadius="6" Background="{ThemeResource RunvokeTerminalBrush}">
+              <StackPanel>
+                <Grid Padding="14,10" Background="{ThemeResource RunvokeTerminalBarBrush}">
+                  <TextBlock Text="workspace.queue" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeTerminalMutedBrush}" />
+                  <TextBlock Text="READY" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" HorizontalAlignment="Right" Foreground="{ThemeResource RunvokeTerminalLinkBrush}" />
+                </Grid>
+                <StackPanel Padding="16,14,16,16" Spacing="10">
+                  <TextBlock Text="$ runvoke add" FontSize="12" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeTerminalLinkBrush}" />
+                  <TextBlock Text="01  选择项目目录     待命" FontSize="11" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeTerminalInkBrush}" />
+                  <TextBlock Text="02  设置启动命令     待命" FontSize="11" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeTerminalInkBrush}" />
+                  <TextBlock Text="03  进入后台运行     待命" FontSize="11" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeTerminalInkBrush}" />
+                  <TextBlock Text="QUEUE  0 / 3" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeTerminalMutedBrush}" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Border>
+
+        <ContentControl x:Name="WorkspaceSplitterHost" Grid.Column="1" Canvas.ZIndex="5" Margin="-4,0" IsTabStop="True" UseSystemFocusVisuals="True" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" PointerPressed="WorkspaceSplitter_PointerPressed" PointerMoved="WorkspaceSplitter_PointerMoved" PointerReleased="WorkspaceSplitter_PointerReleased" PointerCaptureLost="WorkspaceSplitter_PointerCaptureLost" KeyDown="WorkspaceSplitter_KeyDown" AutomationProperties.Name="调整项目侧栏宽度">
+          <Grid x:Name="WorkspaceSplitterSurface" Background="Transparent" />
+        </ContentControl>
+      </Grid>
+
+      <Grid x:Name="SettingsView" Visibility="Collapsed" Background="{ThemeResource RunvokeCanvasBrush}">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="72" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid Padding="40,0" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,0,1">
+          <TextBlock Text="设置" FontSize="19" FontFamily="Microsoft YaHei UI" FontWeight="Bold" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeInkBrush}" />
+          <Button Style="{StaticResource RunvokeOutlineButtonStyle}" MinWidth="104" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" FontSize="11" Click="BackToWorkspaceButton_Click">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <FontIcon Glyph="&#xE76B;" FontSize="9" />
+              <TextBlock Text="返回工作台" />
+            </StackPanel>
+          </Button>
+        </Grid>
+        <Grid Grid.Row="1">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="SettingsSidebarColumn" Width="292" MinWidth="200" MaxWidth="360" />
+            <ColumnDefinition Width="1" />
+            <ColumnDefinition Width="*" MinWidth="520" />
+          </Grid.ColumnDefinitions>
+          <Grid Padding="18,26,18,18">
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto" />
               <RowDefinition Height="*" />
+              <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <StackPanel Orientation="Horizontal" Spacing="12">
-              <Button Content="返回工作台" Click="BackToWorkspaceButton_Click" />
-              <TextBlock Text="设置" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
-            </StackPanel>
-            <Grid Grid.Row="1" Margin="0,28,0,0">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="SettingsSidebarColumn" Width="260" MinWidth="200" MaxWidth="360" />
-                <ColumnDefinition Width="10" />
-                <ColumnDefinition Width="*" MinWidth="520" />
-              </Grid.ColumnDefinitions>
-              <ListView x:Name="SettingsSectionList" Grid.Column="0" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="SettingsSection_ItemClick" BorderThickness="0">
-                <ListViewItem Content="常规" Tag="general" />
-                <ListViewItem Content="运行与日志" Tag="behavior" />
-                <ListViewItem Content="应用更新" Tag="updates" />
-                <ListViewItem Content="项目配置" Tag="project-config" />
-                <ListViewItem Content="本地 MCP" Tag="integration" />
-                <ListViewItem x:Name="TestSettingsItem" Content="测试" Tag="test" Visibility="Collapsed" />
-              </ListView>
-              <Button Grid.Column="1" Width="10" Padding="0" Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" PointerPressed="SettingsSplitter_PointerPressed" PointerMoved="SettingsSplitter_PointerMoved" PointerReleased="SettingsSplitter_PointerReleased" PointerCaptureLost="SettingsSplitter_PointerCaptureLost" KeyDown="SettingsSplitter_KeyDown" ToolTipService.ToolTip="拖动调整设置导航宽度">
-                <Border Width="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" HorizontalAlignment="Center" />
-              </Button>
-            <ScrollViewer x:Name="SettingsScrollViewer" Grid.Column="2">
-              <StackPanel MaxWidth="720" Spacing="18">
-                <StackPanel x:Name="GeneralSettingsPanel" Spacing="12">
-                  <TextBlock x:Name="GeneralSettingsHeading" Text="常规" FontWeight="SemiBold" />
-                  <TextBlock Text="登录系统后自动启动，并在系统托盘中保持运行；主题和动效偏好会保存在本机。" Opacity="0.65" TextWrapping="Wrap" />
-                  <StackPanel Spacing="6">
-                    <TextBlock Text="主题" />
-                    <ComboBox x:Name="ThemeComboBox" SelectionChanged="ThemeComboBox_SelectionChanged" Width="240">
-                      <ComboBoxItem Content="浅色" Tag="light" />
-                      <ComboBoxItem Content="深色" Tag="dark" />
-                    </ComboBox>
+            <TextBlock Text="设置分类" Margin="10,0,0,9" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeSubtleBrush}" />
+            <ListView x:Name="SettingsSectionList" Grid.Row="1" SelectionMode="Single" SelectionChanged="SettingsSectionList_SelectionChanged" BorderThickness="0" AutomationProperties.Name="设置分类">
+              <ListView.Resources>
+                <ResourceDictionary>
+                  <ResourceDictionary.ThemeDictionaries>
+                    <ResourceDictionary x:Key="Light">
+                      <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#99FFFDF9" />
+                      <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#CCE5EDE3" />
+                      <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#E5EDE3" />
+                      <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#DDE9DA" />
+                      <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#D3E1D0" />
+                      <SolidColorBrush x:Key="ListViewItemForegroundPointerOver" Color="#302D29" />
+                      <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="#302D29" />
+                      <SolidColorBrush x:Key="ListViewItemForegroundSelectedPointerOver" Color="#302D29" />
+                      <SolidColorBrush x:Key="ListViewItemForegroundSelectedPressed" Color="#302D29" />
+                      <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#637E68" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="Dark">
+                      <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#14FFFFFF" />
+                      <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#1FFFFFFF" />
+                      <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#263A2A" />
+                      <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#2E4531" />
+                      <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#34503A" />
+                      <SolidColorBrush x:Key="ListViewItemForegroundPointerOver" Color="#EDF0EA" />
+                      <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="#EDF0EA" />
+                      <SolidColorBrush x:Key="ListViewItemForegroundSelectedPointerOver" Color="#EDF0EA" />
+                      <SolidColorBrush x:Key="ListViewItemForegroundSelectedPressed" Color="#EDF0EA" />
+                      <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#8DB38F" />
+                    </ResourceDictionary>
+                  </ResourceDictionary.ThemeDictionaries>
+                </ResourceDictionary>
+              </ListView.Resources>
+              <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                  <Setter Property="MinHeight" Value="40" />
+                  <Setter Property="Padding" Value="11,0" />
+                  <Setter Property="Margin" Value="0,0,0,3" />
+                  <Setter Property="CornerRadius" Value="4" />
+                  <Setter Property="FontSize" Value="11" />
+                  <Setter Property="Foreground" Value="{ThemeResource RunvokeMutedBrush}" />
+                </Style>
+              </ListView.ItemContainerStyle>
+              <ListViewItem Content="01   常规" Tag="general" />
+              <ListViewItem Content="02   运行与日志" Tag="behavior" />
+              <ListViewItem Content="03   应用更新" Tag="updates" />
+              <ListViewItem Content="04   项目配置" Tag="project-config" />
+              <ListViewItem Content="05   本地 MCP" Tag="integration" />
+              <ListViewItem x:Name="TestSettingsItem" Content="06   测试" Tag="test" Visibility="Collapsed" />
+            </ListView>
+            <Grid Grid.Row="2" Padding="10,16,10,0" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,1,0,0">
+              <TextBlock Text="Runvoke" FontSize="10" Foreground="{ThemeResource RunvokeSubtleBrush}" />
+              <TextBlock Text="{x:Bind ViewModel.AppVersionText, Mode=OneWay}" FontSize="9" FontFamily="{StaticResource RunvokeMonoFont}" HorizontalAlignment="Right" Foreground="{ThemeResource RunvokeMutedBrush}" />
+            </Grid>
+          </Grid>
+          <ScrollViewer x:Name="SettingsScrollViewer" Grid.Column="2" Padding="40,28,40,24" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" SizeChanged="SettingsScrollViewer_SizeChanged">
+            <StackPanel x:Name="SettingsContent" HorizontalAlignment="Left">
+              <StackPanel x:Name="GeneralSettingsPanel">
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="随系统启动" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="登录系统后自动启动，并在系统托盘中保持运行。" Style="{StaticResource RunvokeSettingNoteStyle}" />
                   </StackPanel>
-                  <CheckBox x:Name="GithubLinkCheckBox" Content="显示左下角 GitHub 仓库入口" Click="GithubLinkCheckBox_Click" />
-                  <CheckBox x:Name="AutostartCheckBox" Content="随 Windows 启动 Runvoke" Click="AutostartCheckBox_Click" />
-                  <CheckBox x:Name="TrayEnabledCheckBox" Content="在系统托盘中保持运行" Click="TrayEnabledCheckBox_Click" />
-                  <CheckBox x:Name="ReduceMotionCheckBox" Content="减少动态效果" Click="ReduceMotionCheckBox_Click" />
-                </StackPanel>
-                <StackPanel x:Name="BehaviorSettingsPanel" Spacing="12" Visibility="Collapsed">
-                  <TextBlock x:Name="BehaviorSettingsHeading" Text="运行与日志" FontWeight="SemiBold" />
-                  <TextBlock Text="日志链接只允许 HTTP 或 HTTPS；复制和打开操作均在本机完成。" Opacity="0.65" TextWrapping="Wrap" />
-                  <StackPanel Spacing="6">
-                    <TextBlock Text="日志中的 HTTP 链接操作" />
-                    <ComboBox x:Name="LogLinkActionComboBox" SelectionChanged="LogLinkActionComboBox_SelectionChanged" Width="240">
-                      <ComboBoxItem Content="使用默认浏览器打开" Tag="open" />
-                      <ComboBoxItem Content="复制链接" Tag="copy" />
-                    </ComboBox>
+                  <controls:LiquidSwitch x:Name="AutostartCheckBox" Grid.Column="1" Style="{StaticResource RunvokeSwitchStyle}" Click="AutostartCheckBox_Click" AutomationProperties.Name="随系统启动" />
+                </Grid>
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="界面主题" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="选择适合当前环境的显示模式，设置会保存在本机。" Style="{StaticResource RunvokeSettingNoteStyle}" />
                   </StackPanel>
-                </StackPanel>
-                <StackPanel x:Name="UpdatesSettingsPanel" Spacing="12" Visibility="Collapsed">
-                  <TextBlock x:Name="UpdatesSettingsHeading" Text="应用更新" FontWeight="SemiBold" />
-                  <Border Background="{ThemeResource RunvokeSurfaceBrush}" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="1" CornerRadius="6" Padding="14">
-                    <StackPanel Spacing="4">
-                      <TextBlock Text="当前版本" FontWeight="SemiBold" />
-                      <TextBlock Text="{x:Bind ViewModel.AppVersionText, Mode=OneWay}" FontFamily="Cascadia Mono" />
-                      <TextBlock Text="应用启动后及每 30 分钟检查稳定更新；预览版本需要主动开启。" Opacity="0.65" TextWrapping="Wrap" />
-                    </StackPanel>
+                  <Border Grid.Column="1" Style="{StaticResource RunvokeSegmentedStyle}" VerticalAlignment="Center">
+                    <Grid>
+                      <Border x:Name="ThemeSegmentPill" Width="58" Height="30" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="3" Background="{ThemeResource RunvokeSurfaceBrush}" IsHitTestVisible="False">
+                        <Border.RenderTransform><TranslateTransform x:Name="ThemeSegmentPillShift" /></Border.RenderTransform>
+                      </Border>
+                      <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="ThemeLightRadio" Content="浅色" Tag="light" GroupName="RunvokeTheme" Style="{StaticResource RunvokeThemeSegmentStyle}" Checked="ThemeRadio_Checked" />
+                        <RadioButton x:Name="ThemeDarkRadio" Content="深色" Tag="dark" GroupName="RunvokeTheme" Style="{StaticResource RunvokeThemeSegmentStyle}" Checked="ThemeRadio_Checked" />
+                      </StackPanel>
+                    </Grid>
                   </Border>
-                  <CheckBox x:Name="PreviewUpdatesCheckBox" Content="接收预览版本更新（可能不稳定）" Click="PreviewUpdatesCheckBox_Click" />
-                  <CheckBox x:Name="NotificationStackingCheckBox" Content="通知使用可展开堆叠模式" Click="NotificationStackingCheckBox_Click" />
-                  <StackPanel Spacing="6">
-                    <TextBlock Text="通知显示位置" />
-                    <ComboBox x:Name="NotificationPositionComboBox" SelectionChanged="NotificationPositionComboBox_SelectionChanged" Width="240">
+                </Grid>
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="GitHub 仓库入口" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="在左下角显示 GitHub 图标，点击后使用默认浏览器打开 Runvoke 仓库。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <controls:LiquidSwitch x:Name="GithubLinkCheckBox" Grid.Column="1" Style="{StaticResource RunvokeSwitchStyle}" Click="GithubLinkCheckBox_Click" AutomationProperties.Name="GitHub 仓库入口" />
+                </Grid>
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="系统托盘" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="关闭主窗口后继续在系统托盘中保持运行。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <controls:LiquidSwitch x:Name="TrayEnabledCheckBox" Grid.Column="1" Style="{StaticResource RunvokeSwitchStyle}" Click="TrayEnabledCheckBox_Click" AutomationProperties.Name="在系统托盘中保持运行" />
+                </Grid>
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="减少动态效果" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="关闭拖入、列表与通知的过渡动画。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <controls:LiquidSwitch x:Name="ReduceMotionCheckBox" Grid.Column="1" Style="{StaticResource RunvokeSwitchStyle}" Click="ReduceMotionCheckBox_Click" AutomationProperties.Name="减少动态效果" />
+                </Grid>
+              </StackPanel>
+
+              <StackPanel x:Name="BehaviorSettingsPanel" Visibility="Collapsed">
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="点击日志链接时" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="识别到 HTTP 或 HTTPS 地址后，选择直接打开或复制链接。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <Border Grid.Column="1" Style="{StaticResource RunvokeSegmentedStyle}" VerticalAlignment="Center">
+                    <Grid>
+                      <Border x:Name="LogLinkSegmentPill" Width="76" Height="30" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="3" Background="{ThemeResource RunvokeSurfaceBrush}" IsHitTestVisible="False">
+                        <Border.RenderTransform><TranslateTransform x:Name="LogLinkSegmentPillShift" /></Border.RenderTransform>
+                      </Border>
+                      <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="LogLinkOpenRadio" Content="浏览器打开" Tag="open" GroupName="RunvokeLogLink" Style="{StaticResource RunvokeLogLinkSegmentStyle}" Checked="LogLinkRadio_Checked" />
+                        <RadioButton x:Name="LogLinkCopyRadio" Content="复制链接" Tag="copy" GroupName="RunvokeLogLink" Style="{StaticResource RunvokeLogLinkSegmentStyle}" Checked="LogLinkRadio_Checked" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </Grid>
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="通知堆叠" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="多条桌面通知使用可点击展开、收起的堆叠模式；关闭时逐条排列。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <controls:LiquidSwitch x:Name="NotificationStackingCheckBox" Grid.Column="1" Style="{StaticResource RunvokeSwitchStyle}" Click="NotificationStackingCheckBox_Click" AutomationProperties.Name="通知堆叠" />
+                </Grid>
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="通知预览位置" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="任务结束通知固定显示在右下角；此位置用于通知预览。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <Border Grid.Column="1" Style="{StaticResource RunvokeSegmentedStyle}" VerticalAlignment="Center">
+                    <Grid x:Name="NotifPositionPillHost">
+                      <Border x:Name="NotifPositionPill" Width="72" Height="48" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="3" Background="{ThemeResource RunvokeSurfaceBrush}" IsHitTestVisible="False">
+                        <Border.RenderTransform><TranslateTransform x:Name="NotifPositionPillShift" /></Border.RenderTransform>
+                      </Border>
+                      <Grid ColumnSpacing="5" RowSpacing="5">
+                      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                      <RadioButton x:Name="NotifTopLeftRadio" Tag="top-left" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="左上角" >
+                        <StackPanel Spacing="3" HorizontalAlignment="Center">
+                          <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
+                            <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="2" />
+                          </Border>
+                          <TextBlock Text="左上" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                        </StackPanel>
+                      </RadioButton>
+                      <RadioButton x:Name="NotifTopCenterRadio" Grid.Column="1" Tag="top-center" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="顶部居中" >
+                        <StackPanel Spacing="3" HorizontalAlignment="Center">
+                          <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
+                            <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="2" />
+                          </Border>
+                          <TextBlock Text="顶部" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                        </StackPanel>
+                      </RadioButton>
+                      <RadioButton x:Name="NotifTopRightRadio" Grid.Column="2" Tag="top-right" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="右上角" >
+                        <StackPanel Spacing="3" HorizontalAlignment="Center">
+                          <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
+                            <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" />
+                          </Border>
+                          <TextBlock Text="右上" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                        </StackPanel>
+                      </RadioButton>
+                      <RadioButton x:Name="NotifBottomLeftRadio" Grid.Row="1" Tag="bottom-left" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="左下角" >
+                        <StackPanel Spacing="3" HorizontalAlignment="Center">
+                          <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
+                            <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="2" />
+                          </Border>
+                          <TextBlock Text="左下" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                        </StackPanel>
+                      </RadioButton>
+                      <RadioButton x:Name="NotifBottomCenterRadio" Grid.Row="1" Grid.Column="1" Tag="bottom-center" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="底部居中" >
+                        <StackPanel Spacing="3" HorizontalAlignment="Center">
+                          <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
+                            <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="2" />
+                          </Border>
+                          <TextBlock Text="底部" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                        </StackPanel>
+                      </RadioButton>
+                      <RadioButton x:Name="NotifBottomRightRadio" Grid.Row="1" Grid.Column="2" Tag="bottom-right" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="右下角" >
+                        <StackPanel Spacing="3" HorizontalAlignment="Center">
+                          <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
+                            <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="2" />
+                          </Border>
+                          <TextBlock Text="右下" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                        </StackPanel>
+                      </RadioButton>
+                      </Grid>
+                    </Grid>
+                  </Border>
+                </Grid>
+              </StackPanel>
+
+              <StackPanel x:Name="UpdatesSettingsPanel" Visibility="Collapsed">
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="当前版本" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="应用启动后及每 30 分钟检查稳定更新。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <Border Grid.Column="1" Padding="9,6" CornerRadius="3" VerticalAlignment="Center" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="1" Background="{ThemeResource RunvokeSurfaceMutedBrush}">
+                    <TextBlock Text="{x:Bind ViewModel.AppVersionText, Mode=OneWay}" FontSize="11" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+                  </Border>
+                </Grid>
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="接收预览版本" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="开启后会额外检查开发中的预览版本。预览版本可能包含未完成或不稳定的功能，建议仅用于体验新功能。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <controls:LiquidSwitch x:Name="PreviewUpdatesCheckBox" Grid.Column="1" Style="{StaticResource RunvokeSwitchStyle}" Click="PreviewUpdatesCheckBox_Click" AutomationProperties.Name="接收预览版本" />
+                </Grid>
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="保持应用为最新版本" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock x:Name="UpdateStatusText" Text="你也可以随时手动检查更新。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                    <TextBlock x:Name="UpdateNotesText" Style="{StaticResource RunvokeSettingNoteStyle}" Visibility="Collapsed" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <Button Content="检查更新" Style="{StaticResource RunvokeOutlineButtonStyle}" FontSize="10" Click="CheckUpdatesButton_Click" />
+                    <Button x:Name="InstallUpdateButton" Content="下载并安装" Style="{StaticResource RunvokePrimaryButtonStyle}" FontSize="10" MinWidth="88" Click="InstallUpdateButton_Click" IsEnabled="False" />
+                  </StackPanel>
+                </Grid>
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="GitHub 仓库" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="GitHub Release 保留为手动下载备份。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Content="打开仓库" Style="{StaticResource RunvokeOutlineButtonStyle}" FontSize="10" VerticalAlignment="Center" Click="GitHubButton_Click" />
+                </Grid>
+              </StackPanel>
+
+              <StackPanel x:Name="ProjectSettingsPanel" Visibility="Collapsed">
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="项目配置目录" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="打开本机保存项目、任务和分组配置的目录。配置中的环境变量值可能包含敏感信息，请谨慎处理。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Content="打开目录" Style="{StaticResource RunvokeOutlineButtonStyle}" FontSize="10" VerticalAlignment="Center" Click="OpenConfigDirectoryButton_Click" />
+                </Grid>
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="导入其他软件的项目" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="读取 VS Code 系列或 Cursor 的工作区记录，勾选后导入；不会自动运行命令。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <ComboBox x:Name="ImportSourceComboBox" Width="150" AutomationProperties.Name="导入来源">
+                      <ComboBoxItem Content="全部来源" Tag="all" />
+                      <ComboBoxItem Content="VS Code 系列" Tag="vscode" />
+                      <ComboBoxItem Content="Cursor" Tag="cursor" />
+                    </ComboBox>
+                    <Button Content="选择项目" Style="{StaticResource RunvokeOutlineButtonStyle}" FontSize="10" Click="ImportProjectsButton_Click" />
+                  </StackPanel>
+                </Grid>
+                <Grid Padding="3,16,3,8">
+                  <StackPanel>
+                    <TextBlock Text="打开项目的软件源" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="参数模板使用 {directory} 表示当前项目目录。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <Button Content="新增软件源" Style="{StaticResource RunvokeOutlineButtonStyle}" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" Click="AddSourceButton_Click" />
+                </Grid>
+                <ItemsControl ItemsSource="{x:Bind ViewModel.OpenSources, Mode=OneWay}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Grid Padding="3,8" ColumnSpacing="8" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,1,0,0">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="Auto" />
+                          <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                          <TextBlock Text="{Binding Name}" FontSize="12" Foreground="{ThemeResource RunvokeInkBrush}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
+                          <TextBlock Text="{Binding Executable}" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeMutedBrush}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="编辑" Style="{StaticResource RunvokeGhostButtonStyle}" Tag="{Binding}" Click="EditSourceButton_Click" />
+                        <Button Grid.Column="2" Content="删除" Style="{StaticResource RunvokeDangerButtonStyle}" Tag="{Binding}" Click="DeleteSourceButton_Click" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <StackPanel x:Name="IntegrationSettingsPanel" Visibility="Collapsed">
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                      <TextBlock Text="本地 MCP 服务" Style="{StaticResource RunvokeSettingTitleStyle}" VerticalAlignment="Center" />
+                      <Border x:Name="McpStatusChip" Padding="7,2" CornerRadius="3" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineBrush}" Background="{ThemeResource RunvokeSurfaceMutedBrush}" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <Ellipse x:Name="McpStatusChipDot" Width="6" Height="6" Fill="{ThemeResource RunvokeSubtleBrush}" VerticalAlignment="Center" />
+                          <TextBlock x:Name="McpStatusChipText" Text="已关闭" FontSize="10" Foreground="{ThemeResource RunvokeMutedBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Border>
+                    </StackPanel>
+                    <TextBlock x:Name="McpServiceNote" Text="仅监听本机 127.0.0.1，供本机 Agent 读取项目、日志并执行受控操作。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <controls:LiquidSwitch x:Name="McpEnabledCheckBox" Grid.Column="1" Style="{StaticResource RunvokeSwitchStyle}" Click="McpEnabledCheckBox_Click" AutomationProperties.Name="本地 MCP 服务" />
+                </Grid>
+
+                <StackPanel x:Name="McpDetailsPanel" Padding="3,0" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,0,1">
+                  <Grid MinHeight="44" ColumnSpacing="14" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,0,1">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="MCP 端点" FontSize="11" Foreground="{ThemeResource RunvokeMutedBrush}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="McpEndpointDisplay" Grid.Column="1" FontSize="11" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeAccentStrongBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <Button Grid.Column="2" Content="复制" Style="{StaticResource RunvokeLinkButtonStyle}" VerticalAlignment="Center" Click="CopyMcpEndpointButton_Click" AutomationProperties.Name="复制 MCP 端点" />
+                  </Grid>
+                  <Grid MinHeight="44" ColumnSpacing="14" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,0,1">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="认证令牌" FontSize="11" Foreground="{ThemeResource RunvokeMutedBrush}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="McpTokenDisplay" Grid.Column="1" FontSize="11" FontFamily="{StaticResource RunvokeMonoFont}" Foreground="{ThemeResource RunvokeAccentStrongBrush}" VerticalAlignment="Center" />
+                    <Button Grid.Column="2" Content="复制" Style="{StaticResource RunvokeLinkButtonStyle}" VerticalAlignment="Center" Click="CopyMcpTokenButton_Click" AutomationProperties.Name="复制认证令牌" />
+                  </Grid>
+                  <Grid MinHeight="66" ColumnSpacing="14">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Text="客户端配置" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                      <TextBlock Text="已包含端点与令牌，粘贴到支持 Streamable HTTP 的 Agent 配置即可。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Button x:Name="McpConfigToggleButton" Style="{StaticResource RunvokeLinkButtonStyle}" Click="McpConfigToggleButton_Click" AutomationProperties.Name="预览客户端配置">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock x:Name="McpConfigToggleText" Text="预览" Foreground="{ThemeResource RunvokeAccentStrongBrush}" VerticalAlignment="Center" />
+                          <FontIcon x:Name="McpConfigToggleIcon" Glyph="&#xE70D;" FontSize="9" Foreground="{ThemeResource RunvokeAccentStrongBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                      <Button Content="复制配置" Style="{StaticResource RunvokeOutlineButtonStyle}" Click="CopyMcpConfigButton_Click" />
+                    </StackPanel>
+                  </Grid>
+                  <Border x:Name="McpConfigPreview" Visibility="Collapsed" Margin="0,0,0,14" Padding="14,12" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeTerminalBrush}">
+                    <TextBlock x:Name="McpConfigText" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" LineHeight="16" Foreground="{ThemeResource RunvokeTerminalInkBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                  </Border>
+                </StackPanel>
+
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="静默执行 MCP 操作" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="开启后，MCP 发起的导入与删除操作不再弹窗确认；安装更新仍需在前台确认。仅建议在可信 Agent 下使用。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <controls:LiquidSwitch x:Name="McpSilentCheckBox" Grid.Column="1" Style="{StaticResource RunvokeSwitchStyle}" Click="McpSilentCheckBox_Click" AutomationProperties.Name="静默执行 MCP 操作" />
+                </Grid>
+
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="工具权限" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock x:Name="McpToolSummaryText" Text="只读模式仅开放查询类工具；编辑模式可逐项勾选允许的工具。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button x:Name="McpToolsToggleButton" Style="{StaticResource RunvokeLinkButtonStyle}" Click="McpToolsToggleButton_Click" AutomationProperties.Name="展开工具清单">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock x:Name="McpToolsToggleText" Text="工具清单" Foreground="{ThemeResource RunvokeAccentStrongBrush}" VerticalAlignment="Center" />
+                        <FontIcon x:Name="McpToolsToggleIcon" Glyph="&#xE70D;" FontSize="9" Foreground="{ThemeResource RunvokeAccentStrongBrush}" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                    <Border Style="{StaticResource RunvokeSegmentedStyle}" VerticalAlignment="Center">
+                      <Grid>
+                        <Border x:Name="McpModePill" Width="58" Height="30" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="3" Background="{ThemeResource RunvokeSurfaceBrush}" IsHitTestVisible="False">
+                          <Border.RenderTransform><TranslateTransform x:Name="McpModePillShift" /></Border.RenderTransform>
+                        </Border>
+                        <StackPanel Orientation="Horizontal">
+                          <RadioButton x:Name="McpModeReadRadio" Content="只读" Tag="read" GroupName="RunvokeMcpMode" Style="{StaticResource RunvokeThemeSegmentStyle}" Checked="McpModeRadio_Checked" />
+                          <RadioButton x:Name="McpModeEditRadio" Content="编辑" Tag="edit" GroupName="RunvokeMcpMode" Style="{StaticResource RunvokeThemeSegmentStyle}" Checked="McpModeRadio_Checked" />
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                  </StackPanel>
+                </Grid>
+
+                <StackPanel x:Name="McpToolsPanel" Visibility="Collapsed" Padding="3,10,3,14" Spacing="6" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,0,1">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBlock x:Name="McpReadToolsTitle" Text="读取工具" Style="{StaticResource RunvokeKickerTextStyle}" VerticalAlignment="Center" />
+                    <Button x:Name="McpReadToolsAllButton" Grid.Column="1" Content="全选" Tag="read" Style="{StaticResource RunvokeLinkButtonStyle}" MinHeight="24" Padding="7,0" Click="McpToolsSelectAllButton_Click" AutomationProperties.Name="全选或清空读取工具" />
+                  </Grid>
+                  <Grid x:Name="McpReadToolsGrid" ColumnSpacing="24">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  </Grid>
+                  <Grid Margin="0,6,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBlock x:Name="McpWriteToolsTitle" Text="写入工具" Style="{StaticResource RunvokeKickerTextStyle}" VerticalAlignment="Center" />
+                    <Button x:Name="McpWriteToolsAllButton" Grid.Column="1" Content="全选" Tag="write" Style="{StaticResource RunvokeLinkButtonStyle}" MinHeight="24" Padding="7,0" Click="McpToolsSelectAllButton_Click" AutomationProperties.Name="全选或清空写入工具" />
+                  </Grid>
+                  <Grid x:Name="McpWriteToolsGrid" ColumnSpacing="24">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  </Grid>
+                </StackPanel>
+              </StackPanel>
+
+              <StackPanel x:Name="TestSettingsPanel" Visibility="Collapsed">
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="桌面通知预览" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="内部桌面通知预览。通知窗口不占任务栏、不抢焦点，位置使用当前显示器工作区。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <ComboBox x:Name="TestNotificationPositionComboBox" Width="130" SelectionChanged="TestNotificationPositionComboBox_SelectionChanged" AutomationProperties.Name="通知位置">
                       <ComboBoxItem Content="右下角" Tag="bottom-right" />
                       <ComboBoxItem Content="底部居中" Tag="bottom-center" />
                       <ComboBoxItem Content="右上角" Tag="top-right" />
@@ -341,78 +1119,42 @@
                       <ComboBoxItem Content="左下角" Tag="bottom-left" />
                       <ComboBoxItem Content="左上角" Tag="top-left" />
                     </ComboBox>
+                    <Button Content="显示测试通知" Style="{StaticResource RunvokeOutlineButtonStyle}" FontSize="10" Click="TestNotificationButton_Click" />
                   </StackPanel>
-                  <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Button Content="立即检查更新" Click="CheckUpdatesButton_Click" />
-                    <Button x:Name="InstallUpdateButton" Content="安装已发现更新" Click="InstallUpdateButton_Click" IsEnabled="False" />
-                    <TextBlock x:Name="UpdateStatusText" VerticalAlignment="Center" Opacity="0.7" TextWrapping="Wrap" />
-                  </StackPanel>
-                  <TextBlock x:Name="UpdateNotesText" Opacity="0.7" TextWrapping="Wrap" Visibility="Collapsed" />
-                  <Button Content="打开 GitHub 仓库" Click="GitHubButton_Click" HorizontalAlignment="Left" />
-                </StackPanel>
-                <StackPanel x:Name="ProjectSettingsPanel" Spacing="12" Visibility="Collapsed">
-                  <TextBlock x:Name="ProjectSettingsHeading" Text="项目配置与软件源" FontWeight="SemiBold" />
-                  <TextBlock Text="项目配置目录由应用固定定位；导入仅保存项目和默认任务，不会自动运行命令。" Opacity="0.65" TextWrapping="Wrap" />
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <ComboBox x:Name="ImportSourceComboBox" Header="导入来源" Width="180">
-                      <ComboBoxItem Content="全部来源" Tag="all" />
-                      <ComboBoxItem Content="VS Code 系列" Tag="vscode" />
-                      <ComboBoxItem Content="Cursor" Tag="cursor" />
-                    </ComboBox>
-                    <Button Content="读取并导入项目" Click="ImportProjectsButton_Click" VerticalAlignment="Bottom" />
-                  </StackPanel>
-                  <Button Content="打开项目配置目录" Click="OpenConfigDirectoryButton_Click" HorizontalAlignment="Left" />
-                  <ItemsControl ItemsSource="{x:Bind ViewModel.OpenSources, Mode=OneWay}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate>
-                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,3">
-                          <TextBlock Text="{Binding Name}" Width="180" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
-                          <Button Content="打开当前项目" Tag="{Binding}" Click="OpenSourceButton_Click" />
-                          <Button Content="编辑" Tag="{Binding}" Click="EditSourceButton_Click" />
-                          <Button Content="删除" Tag="{Binding}" Click="DeleteSourceButton_Click" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                  <Button Content="新增软件源" Click="AddSourceButton_Click" HorizontalAlignment="Left" />
-                </StackPanel>
-                <StackPanel x:Name="IntegrationSettingsPanel" Spacing="12" Visibility="Collapsed">
-                  <TextBlock x:Name="IntegrationSettingsHeading" Text="本地 MCP" FontWeight="SemiBold" />
-                  <TextBlock Text="仅监听本机 127.0.0.1，所有请求必须携带 Bearer 令牌；导入和更新仍需在前台确认。" Opacity="0.65" TextWrapping="Wrap" />
-                  <CheckBox x:Name="McpEnabledCheckBox" Content="启用本机 MCP 服务（仅监听 127.0.0.1）" Click="McpEnabledCheckBox_Click" />
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBox x:Name="McpPortTextBox" Header="端口" Width="130" />
-                    <PasswordBox x:Name="McpTokenTextBox" Header="Bearer 令牌" Width="360" />
-                    <Button Content="生成令牌" Click="GenerateMcpTokenButton_Click" VerticalAlignment="Bottom" />
-                    <Button Content="应用 MCP 配置" Click="ApplyMcpConfigButton_Click" VerticalAlignment="Bottom" />
-                    <Button Content="复制配置" Click="CopyMcpConfigButton_Click" VerticalAlignment="Bottom" />
-                  </StackPanel>
-                  <TextBlock x:Name="McpStatusText" Opacity="0.7" TextWrapping="Wrap" />
-                </StackPanel>
-                <StackPanel x:Name="TestSettingsPanel" Spacing="12" Visibility="Collapsed">
-                  <TextBlock x:Name="TestSettingsHeading" Text="测试" FontWeight="SemiBold" />
-                  <TextBlock Text="内部桌面通知预览。通知窗口不占任务栏、不抢焦点，位置使用当前显示器工作区。" Opacity="0.65" TextWrapping="Wrap" />
-                  <ComboBox x:Name="TestNotificationPositionComboBox" Header="通知位置" SelectionChanged="TestNotificationPositionComboBox_SelectionChanged" Width="240">
-                    <ComboBoxItem Content="右下角" Tag="bottom-right" />
-                    <ComboBoxItem Content="底部居中" Tag="bottom-center" />
-                    <ComboBoxItem Content="右上角" Tag="top-right" />
-                    <ComboBoxItem Content="顶部居中" Tag="top-center" />
-                    <ComboBoxItem Content="左下角" Tag="bottom-left" />
-                    <ComboBoxItem Content="左上角" Tag="top-left" />
-                  </ComboBox>
-                  <Button Content="显示测试通知" Click="TestNotificationButton_Click" HorizontalAlignment="Left" />
-                </StackPanel>
+                </Grid>
               </StackPanel>
-            </ScrollViewer>
-            </Grid>
-          </Grid>
+            </StackPanel>
+          </ScrollViewer>
+          <ContentControl x:Name="SettingsSplitterHost" Grid.Column="1" Canvas.ZIndex="5" Margin="-4,0" IsTabStop="True" UseSystemFocusVisuals="True" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" PointerPressed="SettingsSplitter_PointerPressed" PointerMoved="SettingsSplitter_PointerMoved" PointerReleased="SettingsSplitter_PointerReleased" PointerCaptureLost="SettingsSplitter_PointerCaptureLost" KeyDown="SettingsSplitter_KeyDown" AutomationProperties.Name="调整设置侧栏宽度">
+          <Grid x:Name="SettingsSplitterSurface" Background="Transparent"><Border Width="1" Background="{ThemeResource RunvokeLineBrush}" HorizontalAlignment="Center" /></Grid>
+        </ContentControl>
         </Grid>
-      </muxc:NavigationView.Content>
-    </muxc:NavigationView>
-    <Border x:Name="DropOverlay" Visibility="Collapsed" Background="{ThemeResource SystemControlHighlightAltListAccentLowBrush}" BorderBrush="{ThemeResource SystemControlHighlightAltAccentBrush}" BorderThickness="2" CornerRadius="8" Margin="24" IsHitTestVisible="False">
+      </Grid>
+    </Grid>
+    </Grid>
+    <Border x:Name="ToastCard" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,24" MaxWidth="340" Padding="13,9" BorderThickness="1" CornerRadius="5" Background="{ThemeResource RunvokeSurfaceBrush}" BorderBrush="{ThemeResource RunvokeLineBrush}" Canvas.ZIndex="80">
+      <Border.RenderTransform><TranslateTransform x:Name="ToastShift" /></Border.RenderTransform>
+      <TextBlock x:Name="ToastText" FontSize="12" LineHeight="18" TextWrapping="Wrap" Foreground="{ThemeResource RunvokeInkBrush}" />
+    </Border>
+
+    <Grid x:Name="ConfirmLayer" Visibility="Collapsed" Background="Transparent" Canvas.ZIndex="70" IsTabStop="True" KeyDown="ConfirmLayer_KeyDown" PointerPressed="ConfirmLayer_PointerPressed">
+      <Border x:Name="ConfirmPopover" Width="280" Padding="13" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="5" BorderThickness="1" Translation="0,0,16" Background="{ThemeResource RunvokeSurfaceBrush}" BorderBrush="{ThemeResource RunvokeLineStrongBrush}">
+        <Border.Shadow><ThemeShadow /></Border.Shadow>
+        <Border.RenderTransform><TranslateTransform x:Name="ConfirmShift" /></Border.RenderTransform>
+        <StackPanel Spacing="12">
+          <TextBlock x:Name="ConfirmMessage" FontSize="12" LineHeight="20" TextWrapping="Wrap" Foreground="{ThemeResource RunvokeInkBrush}" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="7">
+            <Button x:Name="ConfirmCancelButton" Content="取消" Style="{StaticResource RunvokeOutlineButtonStyle}" MinWidth="66" Height="30" MinHeight="30" Padding="10,0" FontSize="11" CornerRadius="3" Click="ConfirmCancelButton_Click" />
+            <Button x:Name="ConfirmPrimaryButton" Content="确定" Style="{StaticResource RunvokePrimaryButtonStyle}" MinWidth="66" Height="30" MinHeight="30" Padding="10,0" FontSize="11" CornerRadius="3" Click="ConfirmPrimaryButton_Click" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <Border x:Name="DropOverlay" Visibility="Collapsed" Background="{ThemeResource RunvokeAccentSoftBrush}" Opacity="0.94" BorderBrush="{ThemeResource RunvokeAccentBrush}" BorderThickness="2" CornerRadius="6" Margin="24" IsHitTestVisible="False">
       <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
-        <TextBlock Text="放开以添加项目文件夹" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" />
-        <TextBlock Text="目录将被规范化、去重并推断启动命令，不会自动运行" HorizontalAlignment="Center" />
+        <TextBlock Text="放开以添加项目文件夹" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeInkBrush}" />
+        <TextBlock Text="目录将被规范化、去重并推断启动命令，不会自动运行" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
       </StackPanel>
     </Border>
   </Grid>
