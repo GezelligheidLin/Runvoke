@@ -20,6 +20,12 @@ internal static class NativeWindowStyles
     private const uint SwpShowWindow = 0x0040;
     private const int GwlWndProc = -4;
     private const uint WmNcHitTest = 0x0084;
+    private const uint WmEraseBkgnd = 0x0014;
+    private const int BlackBrush = 4;
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
+    [DllImport("user32.dll")] private static extern int FillRect(IntPtr hdc, ref NativeRect rect, IntPtr brush);
+    [DllImport("gdi32.dll")] private static extern IntPtr GetStockObject(int index);
+    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
     private static readonly IntPtr HtTransparent = new(-1);
 
     public static void MakeNotificationWindow(IntPtr hwnd)
@@ -126,6 +132,13 @@ internal static class NativeWindowStyles
 
         private IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
         {
+            if (message == WmEraseBkgnd)
+            {
+                // With blur-behind enabled, black GDI pixels are fully transparent; the default
+                // white class brush would otherwise fill everything outside the cards.
+                if (GetClientRect(hwnd, out var rect)) FillRect(wParam, ref rect, GetStockObject(BlackBrush));
+                return new IntPtr(1);
+            }
             if (message == WmNcHitTest)
             {
                 var point = new NativePoint((short)(lParam.ToInt64() & 0xffff), (short)((lParam.ToInt64() >> 16) & 0xffff));

@@ -23,7 +23,7 @@ internal sealed class NotificationCard : Grid
     public const double CardWidth = 360;
     public const double CardHeight = 114;
 
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas");
+    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Microsoft YaHei UI");
     private static readonly string ChevronDown = ((char)0xE70D).ToString();
     private static readonly string ChevronUp = ((char)0xE70E).ToString();
     private readonly Border _frame;
@@ -240,7 +240,9 @@ internal sealed class NotificationCard : Grid
             {
                 new GradientStop { Color = Mix(accentSoft, surface, 0.25), Offset = 0 },
                 new GradientStop { Color = surface, Offset = 0.48 },
-                new GradientStop { Color = WithAlpha(surfaceMuted, 0.72), Offset = 1 },
+                // Opaque blend of the muted surface: a translucent end stop lets the
+                // desktop bleed through the transparent notification window.
+                new GradientStop { Color = Mix(surfaceMuted, surface, 0.72), Offset = 1 },
             },
         };
         _iconFrame.BorderBrush = new SolidColorBrush(line);
