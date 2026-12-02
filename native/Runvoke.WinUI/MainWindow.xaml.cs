@@ -3355,6 +3355,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             new(Microsoft.UI.ColorHelper.FromArgb(255, r, g, b));
         _confirmAnchor = anchor;
         ConfirmMessage.Text = message;
+        ConfirmMessageScroller.ChangeView(null, 0, null, true);
         ConfirmPrimaryButton.Content = primaryText;
         var primary = danger
             ? (dark ? Brush(0xE4, 0x87, 0x7B) : Brush(0xA9, 0x56, 0x4D))
@@ -3377,7 +3378,12 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private void PositionConfirmPopover()
     {
-        const double width = 280, offset = 8, padding = 12, estimatedHeight = 120;
+        const double width = 280, offset = 8, padding = 12, chromeHeight = 26 + 12 + 30;
+        // Long messages (e.g. update notes) scroll inside the popover; cap them so the
+        // action buttons always stay inside the window, then place by the real height.
+        ConfirmMessageScroller.MaxHeight = Math.Max(60, Math.Min(320, RootGrid.ActualHeight - 2 * padding - chromeHeight));
+        ConfirmPopover.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+        var estimatedHeight = Math.Max(120, ConfirmPopover.DesiredSize.Height);
         var left = Math.Max(padding, RootGrid.ActualWidth - width - 40);
         var top = 88.0;
         if (_confirmAnchor is { ActualWidth: > 0 } anchor)

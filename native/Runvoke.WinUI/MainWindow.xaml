@@ -1142,7 +1142,9 @@
         <Border.Shadow><ThemeShadow /></Border.Shadow>
         <Border.RenderTransform><TranslateTransform x:Name="ConfirmShift" /></Border.RenderTransform>
         <StackPanel Spacing="12">
-          <TextBlock x:Name="ConfirmMessage" FontSize="12" LineHeight="20" TextWrapping="Wrap" Foreground="{ThemeResource RunvokeInkBrush}" />
+          <ScrollViewer x:Name="ConfirmMessageScroller" MaxHeight="320" Padding="0,0,10,0" Margin="0,0,-10,0" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollMode="Auto" VerticalScrollBarVisibility="Auto">
+            <TextBlock x:Name="ConfirmMessage" FontSize="12" LineHeight="20" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource RunvokeInkBrush}" />
+          </ScrollViewer>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="7">
             <Button x:Name="ConfirmCancelButton" Content="取消" Style="{StaticResource RunvokeOutlineButtonStyle}" MinWidth="66" Height="30" MinHeight="30" Padding="10,0" FontSize="11" CornerRadius="3" Click="ConfirmCancelButton_Click" />
             <Button x:Name="ConfirmPrimaryButton" Content="确定" Style="{StaticResource RunvokePrimaryButtonStyle}" MinWidth="66" Height="30" MinHeight="30" Padding="10,0" FontSize="11" CornerRadius="3" Click="ConfirmPrimaryButton_Click" />
