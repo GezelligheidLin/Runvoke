@@ -111,16 +111,6 @@ try {
         }
     }
 
-    Write-Log '检查 .NET 8 运行时…'
-    $coreRoot = Join-Path $env:ProgramFiles 'dotnet\shared\Microsoft.NETCore.App'
-    $net8 = Get-ChildItem $coreRoot -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^8\.' } | Select-Object -First 1
-    if (-not $net8) {
-        Start-Process 'https://dotnet.microsoft.com/download/dotnet/8.0'
-        throw '缺少 .NET 8 运行时，已打开下载页面。安装后请重新运行安装器。'
-    }
-    Write-Log "检测到 .NET 运行时 $($net8.Name)。"
-
     if ($VerifyOnly) {
         Write-Log '检查通过（未安装）。'
         exit 0
