@@ -134,6 +134,7 @@ jobs:
 
       - name: Build setup bootstrapper
         shell: pwsh
+        timeout-minutes: 10
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
@@ -159,14 +160,29 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP "${name}_$version.exe"
           Copy-Item $executable $target -Force
           if ($isMigration) {
-            pnpm tauri signer sign $target
-            if ($LASTEXITCODE -ne 0) { throw 'Tauri signer failed.' }
-            $signature = "$target.sig"
-            if (-not (Test-Path $signature)) { throw 'Tauri migration signature was not generated.' }
-            "TAURI_MIGRATION_SIGNATURE=$signature" >> $env:GITHUB_ENV
-            "MIGRATION_MANIFEST=1" >> $env:GITHUB_ENV
+            if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) { throw 'Missing secret TAURI_SIGNING_PRIVATE_KEY.' }
+            $keyPath = Join-Path $env:RUNNER_TEMP 'tauri-signing.key'
+            $key = $env:TAURI_SIGNING_PRIVATE_KEY.Trim()
+            if ($key -notmatch 'untrusted comment') {
+              try {
+                $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($key))
+                if ($decoded -match 'untrusted comment') { $key = $decoded }
+              } catch { }
+            }
+            [IO.File]::WriteAllText($keyPath, $key)
+            "TAURI_MIGRATION_KEY=$keyPath" >> $env:GITHUB_ENV
           }
           "NATIVE_SETUP=$target" >> $env:GITHUB_ENV
+
+      - name: Sign Tauri migration package
+        if: startsWith(github.ref_name, 'migration-')
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tauri signer sign --private-key-path "$TAURI_MIGRATION_KEY" --password "" "$NATIVE_SETUP"
+          echo "TAURI_MIGRATION_SIGNATURE=$NATIVE_SETUP.sig" >> "$GITHUB_ENV"
+          echo "MIGRATION_MANIFEST=1" >> "$GITHUB_ENV"
 
       - name: Validate OSS configuration
         shell: pwsh
