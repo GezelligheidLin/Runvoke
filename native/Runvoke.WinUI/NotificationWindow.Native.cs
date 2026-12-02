@@ -44,19 +44,56 @@ internal static class NativeWindowStyles
     public static void SetNoActivate(IntPtr hwnd) =>
         SetWindowPos(hwnd, HwndTopMost, 0, 0, 0, 0, SwpNoActivate | 0x0001 | 0x0002);
 
-    public static void Position(IntPtr hwnd, int width, int height, string position, IntPtr displayHwnd = default)
+    /// <summary>
+    /// Places the notification canvas flush against the requested corner or edge of the
+    /// display work area (the card gutter lives inside the canvas, as in the Tauri window),
+    /// sizing it in physical pixels for that display's DPI so it never covers the taskbar.
+    /// </summary>
+    public static void PlaceInWorkArea(IntPtr hwnd, double widthDip, double heightDip, string position, IntPtr displayHwnd = default)
     {
-        var id = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(displayHwnd == IntPtr.Zero ? hwnd : displayHwnd);
-        var area = DisplayArea.GetFromWindowId(id, DisplayAreaFallback.Primary);
-        var work = area.WorkArea;
-        const int margin = 18;
-        var x = position.Contains("left", StringComparison.OrdinalIgnoreCase)
-            ? work.X + margin
-            : position.Contains("center", StringComparison.OrdinalIgnoreCase)
+        var reference = displayHwnd == IntPtr.Zero ? hwnd : displayHwnd;
+        var id = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(reference);
+        var work = DisplayArea.GetFromWindowId(id, DisplayAreaFallback.Primary).WorkArea;
+        var dpi = GetDpiForWindow(reference);
+        var scale = dpi == 0 ? 1.0 : dpi / 96.0;
+        var width = Math.Min((int)Math.Round(widthDip * scale), work.Width);
+        var height = Math.Min((int)Math.Round(heightDip * scale), work.Height);
+        var x = position.EndsWith("left", StringComparison.OrdinalIgnoreCase)
+            ? work.X
+            : position.EndsWith("center", StringComparison.OrdinalIgnoreCase)
                 ? work.X + (work.Width - width) / 2
-                : work.X + work.Width - width - margin;
-        var y = position.Contains("top", StringComparison.OrdinalIgnoreCase) ? work.Y + margin : work.Y + work.Height - height - margin;
+                : work.X + work.Width - width;
+        var y = position.StartsWith("top", StringComparison.OrdinalIgnoreCase) ? work.Y : work.Y + work.Height - height;
         SetWindowPos(hwnd, HwndTopMost, x, y, width, height, SwpNoActivate | SwpShowWindow);
+    }
+
+    /// <summary>Removes the Windows 11 frame border, rounded clip and DWM shadow, and lets
+    /// composition alpha show through so only the cards themselves are visible.</summary>
+    public static void MakeTransparentSurface(IntPtr hwnd)
+    {
+        var cornerPreference = 1; // DWMWCP_DONOTROUND
+        DwmSetWindowAttribute(hwnd, 33, ref cornerPreference, sizeof(int));
+        var borderColor = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
+        DwmSetWindowAttribute(hwnd, 34, ref borderColor, sizeof(int));
+        var region = CreateRectRgn(-2, -2, -1, -1);
+        var blur = new DwmBlurBehind { Flags = 0x1 | 0x2, Enable = true, BlurRegion = region };
+        DwmEnableBlurBehindWindow(hwnd, ref blur);
+        DeleteObject(region);
+    }
+
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmEnableBlurBehindWindow(IntPtr hwnd, ref DwmBlurBehind blurBehind);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr handle);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DwmBlurBehind
+    {
+        public uint Flags;
+        [MarshalAs(UnmanagedType.Bool)] public bool Enable;
+        public IntPtr BlurRegion;
+        [MarshalAs(UnmanagedType.Bool)] public bool TransitionOnMaximized;
     }
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)] private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);

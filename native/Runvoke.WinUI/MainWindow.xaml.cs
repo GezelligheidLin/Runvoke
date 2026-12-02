@@ -1901,8 +1901,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private void TestNotificationButton_Click(object sender, RoutedEventArgs args)
     {
         _notifications.ShowAt(
-            "Runvoke 通知预览",
-            "这是内部桌面通知测试，不会改变项目运行状态。",
+            new DesktopNotification("测试通知已送达", "这是一条由独立桌面窗口显示的自定义通知。", "系统通知测试"),
             _settings.ReduceMotion,
             _settings.NotificationPosition);
     }
@@ -3167,9 +3166,19 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             var mainHandle = WindowNative.GetWindowHandle(this);
             var backgrounded = !_windowActive || IsIconic(mainHandle) || !IsWindowVisible(mainHandle);
             if (backgrounded && !suppressed)
-                // Completion notices stay in the fixed bottom-right location;
-                // the configurable position is reserved for the internal preview.
-                _notifications.ShowAt(status.State == "succeeded" ? "任务完成" : "任务失败", status.TaskName, _settings.ReduceMotion, "bottom-right");
+            {
+                var projectName = Projects.FirstOrDefault(project => project.Id == status.ProjectId)?.Name ?? "项目";
+                var failed = status.State == "failed";
+                _notifications.ShowAt(
+                    new DesktopNotification(
+                        $"「{status.TaskName}」任务已结束",
+                        $"项目「{projectName}」的任务已结束。",
+                        $"退出码 {(status.ExitCode is { } code ? code.ToString() : failed ? "未知" : "0")}",
+                        failed,
+                        status.RunId),
+                    _settings.ReduceMotion,
+                    _settings.NotificationPosition);
+            }
         }
     }
 

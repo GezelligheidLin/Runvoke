@@ -1,40 +1,57 @@
-using System.Collections.ObjectModel;
+using System.Numerics;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media.Animation;
+using Runvoke.WinUI.Core;
 using WinRT.Interop;
-using Windows.Graphics;
 using Windows.Foundation;
 
 namespace Runvoke.WinUI;
 
+/// <summary>
+/// Transparent, top-most, non-activating notification canvas mirroring the Tauri
+/// <c>NotificationWindow.vue</c> + <c>DesktopNotificationStack.vue</c>: up to three cards
+/// in fixed slots (list mode) or a collapsible stack, each with its own countdown that
+/// pauses on hover. Empty areas are hit-test transparent.
+/// </summary>
 public sealed partial class NotificationWindow : Window
 {
-    private readonly Dictionary<string, CancellationTokenSource> _timers = [];
-    private readonly HashSet<string> _paused = [];
+    private const int MaxNotifications = 3;
+    private const double SlotStep = 122;
+    private const double Gutter = 18;
+    // Same canvas as the Tauri window: 380 + gutter wide, three slots tall.
+    private const double CanvasWidth = 380 + Gutter;
+    private const double CanvasHeight = 132 + (MaxNotifications - 1) * SlotStep + Gutter;
+    private static readonly TimeSpan DefaultDuration = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ExitDuration = TimeSpan.FromMilliseconds(360);
+    private static readonly TimeSpan DedupeWindow = TimeSpan.FromSeconds(60);
+
+    private readonly List<NotificationCard> _cards = [];
+    private readonly HashSet<string> _hovered = [];
+    private readonly Dictionary<string, DateTime> _recentKeys = [];
+    private readonly TaskCompletionSource<bool> _readySignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string _position = "bottom-right";
     private bool _stacking;
     private bool _reduceMotion;
     private bool _expanded;
+    private bool _dark;
     private bool _ready;
-    private readonly TaskCompletionSource<bool> _readySignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _windowShown;
+    private int _hideGeneration;
     private IDisposable? _hitTestHook;
     private IntPtr _ownerHandle;
 
-    public ObservableCollection<NotificationItem> Items { get; } = [];
-    public NotificationWindow ViewModel => this;
     public bool IsReady => _ready;
     public Task ReadyTask => _readySignal.Task;
 
     public NotificationWindow()
     {
         InitializeComponent();
+        SystemBackdrop = new TransparentBackdrop();
         Runvoke.WinUI.Controls.HandCursor.Attach(Root);
         Closed += (_, _) =>
         {
-            DisposeTimers();
+            foreach (var card in _cards) card.StopTimer();
             _hitTestHook?.Dispose();
             _hitTestHook = null;
         };
@@ -45,241 +62,272 @@ public sealed partial class NotificationWindow : Window
 
     public void Configure(string position, bool reduceMotion, bool stacking = false)
     {
-        _position = position;
+        _position = NormalizePosition(position);
         _reduceMotion = reduceMotion;
-        _stacking = stacking;
-        if (_ready) Reposition();
+        if (_stacking != stacking)
+        {
+            _stacking = stacking;
+            _expanded = false;
+        }
+        if (_ready && _cards.Count > 0)
+        {
+            PlaceWindow();
+            Layout(animate: false);
+            ReconcilePause();
+        }
     }
 
-    public void SetTheme(ElementTheme theme) => Root.RequestedTheme = theme;
+    public void SetTheme(ElementTheme theme)
+    {
+        Root.RequestedTheme = theme;
+        _dark = theme == ElementTheme.Dark ||
+            (theme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+        foreach (var card in _cards) card.ApplyPalette(_dark);
+    }
 
     public void Prepare(string position, bool reduceMotion, bool stacking = false)
     {
         Configure(position, reduceMotion, stacking);
         var hwnd = WindowNative.GetWindowHandle(this);
+        var appWindow = GetAppWindow(hwnd);
+        if (appWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.SetBorderAndTitleBar(false, false);
+            presenter.IsResizable = false;
+            presenter.IsMaximizable = false;
+            presenter.IsMinimizable = false;
+            presenter.IsAlwaysOnTop = true;
+        }
+        appWindow.IsShownInSwitchers = false;
         NativeWindowStyles.MakeNotificationWindow(hwnd);
+        NativeWindowStyles.MakeTransparentSurface(hwnd);
         _hitTestHook ??= NativeWindowStyles.InstallTransparentHitTest(hwnd, IsPointInsideCard);
+        // Warm the window once so the first real notification renders immediately.
         ShowWithoutFocus();
         HideWindow();
         _ready = true;
         _readySignal.TrySetResult(true);
     }
 
-    public void ShowNotification(string title, string message, bool reduceMotion, string? position = null)
+    public void ShowNotification(DesktopNotification notification, bool reduceMotion, string? position = null)
     {
         if (!_ready) return;
+        if (!string.IsNullOrWhiteSpace(notification.DedupeKey) && !TryRememberKey(notification.DedupeKey)) return;
         _reduceMotion = reduceMotion;
-        var item = new NotificationItem(Guid.NewGuid().ToString("N"), title, message);
-        Items.Insert(0, item);
-        while (Items.Count > 3) Remove(Items[^1].Id);
-        StartTimer(item, TimeSpan.FromSeconds(6));
-        var previousPosition = _position;
-        if (!string.IsNullOrWhiteSpace(position)) _position = position;
-        Reposition();
-        Root.UpdateLayout();
+        if (!string.IsNullOrWhiteSpace(position)) _position = NormalizePosition(position);
+        _hideGeneration++;
+
+        var slot = ClaimSlot();
+        var card = new NotificationCard(Guid.NewGuid().ToString("N"), notification, DefaultDuration) { Slot = slot };
+        card.ApplyPalette(_dark);
+        card.CloseRequested += (_, _) => Dismiss(card);
+        card.Expired += (_, _) => Dismiss(card);
+        card.ToggleRequested += (_, _) => ToggleExpanded();
+        card.Tapped += (_, _) =>
+        {
+            if (IsStackActive && _cards.Count > 0 && _cards[^1] == card && !card.Closing) ToggleExpanded();
+        };
+        card.PointerEntered += (_, _) => { _hovered.Add(card.Id); ReconcilePause(); };
+        card.PointerExited += (_, _) => { _hovered.Remove(card.Id); ReconcilePause(); };
+        _cards.Add(card);
+        Stage.Children.Add(card);
+
+        PlaceWindow();
+        Layout(animate: true);
         ShowWithoutFocus();
-        PlayFadeIn();
-        if (!string.IsNullOrWhiteSpace(position)) _position = previousPosition;
+        _ = PresentAsync(card);
     }
 
-    private void StartTimer(NotificationItem item, TimeSpan duration)
+    private bool IsStackActive => _stacking && _cards.Count > 1;
+    private bool IsStackCollapsed => IsStackActive && !_expanded;
+    private bool IsTop => _position.StartsWith("top", StringComparison.Ordinal);
+
+    private async Task PresentAsync(NotificationCard card)
     {
-        if (_timers.Remove(item.Id, out var old)) old.Dispose();
-        var timer = new CancellationTokenSource();
-        _timers[item.Id] = timer;
-        _ = ExpireAsync(item.Id, duration, timer.Token);
+        // Let the off-screen starting frame render before sliding in.
+        await Task.Delay(32);
+        if (card.Closing || !_cards.Contains(card)) return;
+        card.Rendered = true;
+        card.Shown = true;
+        Layout(animate: true);
+        card.StartTimer();
+        ReconcilePause();
     }
 
-    private async Task ExpireAsync(string id, TimeSpan duration, CancellationToken cancellationToken)
+    private int ClaimSlot()
     {
-        var remaining = duration;
-        var started = DateTime.UtcNow;
-        try
+        for (var slot = 0; slot < MaxNotifications; slot++)
+            if (_cards.All(card => card.Slot != slot)) return slot;
+        // All slots taken: the oldest card yields its slot immediately.
+        var oldest = _cards[0];
+        RemoveCard(oldest);
+        return oldest.Slot;
+    }
+
+    private void Dismiss(NotificationCard card)
+    {
+        if (card.Closing || !_cards.Contains(card)) return;
+        card.Closing = true;
+        card.Shown = false;
+        card.StopTimer();
+        _hovered.Remove(card.Id);
+        Layout(animate: true);
+        var delay = _reduceMotion ? TimeSpan.Zero : ExitDuration;
+        _ = RemoveAfterAsync(card, delay);
+    }
+
+    private async Task RemoveAfterAsync(NotificationCard card, TimeSpan delay)
+    {
+        if (delay > TimeSpan.Zero) await Task.Delay(delay);
+        RemoveCard(card);
+        if (_cards.Count <= 1) _expanded = false;
+        if (_cards.Count == 0)
         {
-            while (remaining > TimeSpan.Zero)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
-                if (!_paused.Contains(id))
-                {
-                    remaining -= DateTime.UtcNow - started;
-                    started = DateTime.UtcNow;
-                }
-                else started = DateTime.UtcNow;
-            }
-            DispatcherQueue.TryEnqueue(() => Remove(id));
+            var generation = ++_hideGeneration;
+            await Task.Delay(20);
+            if (generation == _hideGeneration && _cards.Count == 0) HideWindow();
+            return;
         }
-        catch (OperationCanceledException) { }
+        Layout(animate: true);
+        ReconcilePause();
     }
 
-    private void Card_PointerEntered(object sender, PointerRoutedEventArgs args)
+    private void RemoveCard(NotificationCard card)
     {
-        if ((sender as FrameworkElement)?.DataContext is NotificationItem item) _paused.Add(item.Id);
+        card.StopTimer();
+        _cards.Remove(card);
+        _hovered.Remove(card.Id);
+        Stage.Children.Remove(card);
     }
 
-    private void Card_PointerExited(object sender, PointerRoutedEventArgs args)
+    private void ToggleExpanded()
     {
-        if ((sender as FrameworkElement)?.DataContext is NotificationItem item) _paused.Remove(item.Id);
-    }
-
-    private void Card_Tapped(object sender, TappedRoutedEventArgs args)
-    {
-        if (!_stacking || args.OriginalSource is Button) return;
-        if (!_expanded && (sender as FrameworkElement)?.DataContext is NotificationItem item && Items.IndexOf(item) != 0) return;
+        if (!IsStackActive) return;
         _expanded = !_expanded;
-        Reposition();
+        Layout(animate: true);
+        ReconcilePause();
     }
 
-    private void Cards_LayoutUpdated(object sender, object args)
+    private void ReconcilePause()
     {
-        for (var index = 0; index < Items.Count; index++)
+        var collapsed = IsStackCollapsed;
+        var pauseAll = collapsed && _hovered.Count > 0;
+        foreach (var card in _cards)
+            card.SetPaused(pauseAll || (!collapsed && _hovered.Contains(card.Id)));
+    }
+
+    /// <summary>Applies the Tauri stack geometry: fixed slots in list mode; in stack mode
+    /// depth-based offset/scale/opacity when collapsed and 122px steps when expanded.</summary>
+    private void Layout(bool animate)
+    {
+        var count = _cards.Count;
+        var stackActive = IsStackActive;
+        var collapsed = IsStackCollapsed;
+        var top = IsTop;
+        var direction = top ? 1 : -1;
+        var left = _position.EndsWith("left", StringComparison.Ordinal)
+            ? 10 + Gutter
+            : _position.EndsWith("center", StringComparison.Ordinal) ? 10 + Gutter / 2 : 10;
+
+        for (var index = 0; index < count; index++)
         {
-            if (Cards.ContainerFromIndex(index) is not FrameworkElement container) continue;
-            container.Width = 360;
-            Microsoft.UI.Xaml.Controls.Canvas.SetLeft(container, 0);
-            Microsoft.UI.Xaml.Controls.Canvas.SetTop(container, _stacking && !_expanded ? index * 30 : index * 112);
-            Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(container, Items.Count - index);
+            var card = _cards[index];
+            var isFront = index == count - 1;
+            var offset = _stacking ? 0 : card.Slot * SlotStep;
+            var y = top
+                ? 8 + Gutter + offset
+                : CanvasHeight - 10 - Gutter - offset - NotificationCard.CardHeight;
+            Canvas.SetLeft(card, left);
+            Canvas.SetTop(card, y);
+            Canvas.SetZIndex(card, index + 1);
+            card.CenterPoint = new Vector3((float)(NotificationCard.CardWidth / 2), top ? 0 : (float)NotificationCard.CardHeight, 0);
+
+            double translateX = 0, translateY = 0, scale = 1, opacity = 1;
+            if (!card.Shown)
+            {
+                (translateX, translateY) = HiddenOffset();
+                opacity = 0;
+            }
+            else if (collapsed)
+            {
+                var depth = count - index - 1;
+                translateY = direction * depth * 8;
+                scale = 1 - depth * 0.035;
+                opacity = 1 - depth * 0.12;
+            }
+            else if (stackActive)
+            {
+                translateY = direction * index * SlotStep;
+            }
+
+            // Reduced motion keeps the final geometry but drops every transition.
+            var useTransitions = animate && !_reduceMotion && card.Rendered;
+            var motion = TimeSpan.FromMilliseconds(collapsed ? 280 : 360);
+            card.TranslationTransition = useTransitions ? new Vector3Transition { Duration = motion } : null;
+            card.ScaleTransition = useTransitions ? new Vector3Transition { Duration = motion } : null;
+            card.OpacityTransition = useTransitions ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) } : null;
+            card.Translation = new Vector3((float)translateX, (float)translateY, 0);
+            card.Scale = new Vector3((float)scale, (float)scale, 1);
+            card.Opacity = opacity;
+            card.IsHitTestVisible = card.Shown && !card.Closing && (!collapsed || isFront);
+            card.SetStackToggle(stackActive && isFront, _expanded);
+            card.HitBounds = new Rect(left + translateX, y + translateY, NotificationCard.CardWidth, NotificationCard.CardHeight);
         }
     }
+
+    private (double X, double Y) HiddenOffset() => _position switch
+    {
+        "top-center" => (0, -(NotificationCard.CardHeight + 26)),
+        "bottom-center" => (0, NotificationCard.CardHeight + 28),
+        "top-left" or "bottom-left" => (-(NotificationCard.CardWidth + 28), 0),
+        _ => (NotificationCard.CardWidth + 28, 0),
+    };
 
     private bool IsPointInsideCard(int x, int y)
     {
         var scale = Root.XamlRoot?.RasterizationScale ?? 1;
         var point = new Point(x / scale, y / scale);
-        for (var index = 0; index < Items.Count; index++)
-        {
-            if (Cards.ContainerFromIndex(index) is not FrameworkElement container) continue;
-            var origin = container.TransformToVisual(Root).TransformPoint(new Point(0, 0));
-            var bounds = new Rect(origin.X, origin.Y, container.ActualWidth, container.ActualHeight);
-            if (bounds.Contains(point)) return true;
-        }
-        return false;
+        return _cards.Any(card => card.IsHitTestVisible && card.HitBounds.Contains(point));
     }
 
-    private void CloseButton_Click(object sender, RoutedEventArgs args)
+    private bool TryRememberKey(string key)
     {
-        if ((sender as Button)?.Tag is string id) Remove(id);
+        var now = DateTime.UtcNow;
+        foreach (var stale in _recentKeys.Where(pair => now - pair.Value > DedupeWindow).Select(pair => pair.Key).ToList())
+            _recentKeys.Remove(stale);
+        if (_recentKeys.ContainsKey(key)) return false;
+        _recentKeys[key] = now;
+        return true;
     }
 
-    private void OverflowText_Loaded(object sender, RoutedEventArgs args) => UpdateOverflowTooltip(sender as FrameworkElement);
-
-    private void OverflowText_SizeChanged(object sender, SizeChangedEventArgs args) => UpdateOverflowTooltip(sender as FrameworkElement);
-
-    private static void UpdateOverflowTooltip(FrameworkElement? element)
+    private void PlaceWindow()
     {
-        if (element is null) return;
-        var text = element is TextBlock block ? block.Text : string.Empty;
-        var overflow = !string.IsNullOrWhiteSpace(text) && element.ActualWidth > 0 && element.DesiredSize.Width > element.ActualWidth + 0.5;
-        ToolTipService.SetToolTip(element, overflow ? text : null);
-    }
-
-    private void Remove(string id)
-    {
-        var item = Items.FirstOrDefault(value => value.Id == id);
-        if (item is not null) Items.Remove(item);
-        if (_timers.Remove(id, out var timer)) timer.Dispose();
-        _paused.Remove(id);
-        if (Items.Count == 0)
-        {
-            if (_reduceMotion) HideWindow();
-            else PlayFadeOutAndHide();
-        }
-        else Reposition();
-    }
-
-    private void PlayFadeIn()
-    {
-        if (_reduceMotion)
-        {
-            Root.Opacity = 1;
-            return;
-        }
-        var storyboard = new Storyboard();
-        var animation = new DoubleAnimation
-        {
-            From = 0,
-            To = 1,
-            Duration = new Duration(TimeSpan.FromMilliseconds(180)),
-        };
-        Storyboard.SetTarget(animation, Root);
-        Storyboard.SetTargetProperty(animation, "Opacity");
-        storyboard.Children.Add(animation);
-        Root.Opacity = 0;
-        storyboard.Begin();
-    }
-
-    private void PlayFadeOutAndHide()
-    {
-        if (_reduceMotion)
-        {
-            HideWindow();
-            return;
-        }
-        var storyboard = new Storyboard();
-        var animation = new DoubleAnimation
-        {
-            From = Root.Opacity,
-            To = 0,
-            Duration = new Duration(TimeSpan.FromMilliseconds(140)),
-        };
-        Storyboard.SetTarget(animation, Root);
-        Storyboard.SetTargetProperty(animation, "Opacity");
-        storyboard.Children.Add(animation);
-        storyboard.Completed += (_, _) =>
-        {
-            if (Items.Count == 0)
-            {
-                Root.Opacity = 1;
-                HideWindow();
-            }
-        };
-        storyboard.Begin();
+        var hwnd = WindowNative.GetWindowHandle(this);
+        NativeWindowStyles.PlaceInWorkArea(hwnd, CanvasWidth, CanvasHeight, _position, _ownerHandle);
     }
 
     private void ShowWithoutFocus()
     {
         var hwnd = WindowNative.GetWindowHandle(this);
         NativeWindowStyles.MakeNotificationWindow(hwnd);
-        var appWindow = AppWindow.GetFromWindowId(Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd));
-        appWindow.Show();
-        NativeWindowStyles.Position(hwnd, appWindow.Size.Width, appWindow.Size.Height, _position, _ownerHandle);
+        if (!_windowShown || !GetAppWindow(hwnd).IsVisible) GetAppWindow(hwnd).Show();
+        _windowShown = true;
+        PlaceWindow();
         NativeWindowStyles.SetNoActivate(hwnd);
-    }
-
-    private void Reposition()
-    {
-        if (!_ready) return;
-        var hwnd = WindowNative.GetWindowHandle(this);
-        var appWindow = AppWindow.GetFromWindowId(Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd));
-        var height = _stacking && !_expanded
-            ? Math.Max(180, 32 + 118 + Math.Max(0, Items.Count - 1) * 30)
-            : Math.Max(120, 32 + Items.Count * 112);
-        appWindow.Resize(new SizeInt32(390, height));
-        if (Items.Count > 0) NativeWindowStyles.Position(hwnd, appWindow.Size.Width, appWindow.Size.Height, _position, _ownerHandle);
     }
 
     private void HideWindow()
     {
         var hwnd = WindowNative.GetWindowHandle(this);
-        AppWindow.GetFromWindowId(Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd)).Hide();
+        GetAppWindow(hwnd).Hide();
     }
 
-    private void DisposeTimers()
+    private static AppWindow GetAppWindow(IntPtr hwnd) =>
+        AppWindow.GetFromWindowId(Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd));
+
+    private static string NormalizePosition(string? position) => position switch
     {
-        foreach (var timer in _timers.Values) timer.Dispose();
-        _timers.Clear();
-    }
-
-    public sealed class NotificationItem
-    {
-        public NotificationItem(string id, string title, string message)
-        {
-            Id = id;
-            Title = title;
-            Message = message;
-        }
-
-        public string Id { get; set; }
-        public string Title { get; set; }
-        public string Message { get; set; }
-    }
+        "top-left" or "top-center" or "top-right" or "bottom-left" or "bottom-center" or "bottom-right" => position,
+        _ => "bottom-right",
+    };
 }

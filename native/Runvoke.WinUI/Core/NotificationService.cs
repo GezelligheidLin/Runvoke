@@ -1,17 +1,11 @@
-using Microsoft.Windows.AppNotifications;
-using Microsoft.Windows.AppNotifications.Builder;
-
 namespace Runvoke.WinUI.Core;
+
+/// <summary>Content of one desktop notification card (mirrors the Tauri payload).</summary>
+public sealed record DesktopNotification(string Title, string Message, string Meta, bool IsError = false, string? DedupeKey = null);
 
 public sealed class NotificationService : IDisposable
 {
-    private bool _registered;
     private Runvoke.WinUI.NotificationWindow? _window;
-
-    public NotificationService()
-    {
-        // Registration is deferred until the app has a fully initialized window.
-    }
 
     public void Initialize(Runvoke.WinUI.NotificationWindow window, string position, bool reduceMotion, bool stacking = false, IntPtr ownerHandle = default)
     {
@@ -22,37 +16,21 @@ public sealed class NotificationService : IDisposable
 
     public void Configure(string position, bool reduceMotion, bool stacking = false) => _window?.Configure(position, reduceMotion, stacking);
 
-    public void Show(string title, string message, bool reduceMotion = false) =>
-        ShowAt(title, message, reduceMotion, null);
-
-    public void ShowAt(string title, string message, bool reduceMotion, string? position)
+    public void ShowAt(DesktopNotification notification, bool reduceMotion, string? position)
     {
-        if (_window is not null)
-        {
-            if (_window.IsReady)
-                _window.ShowNotification(title, message, reduceMotion, position);
-            else
-                _ = ShowWhenReadyAsync(_window, title, message, reduceMotion, position);
-            return;
-        }
-        if (!_registered) return;
-        try
-        {
-            var notification = new AppNotificationBuilder()
-                .AddText(title)
-                .AddText(message)
-                .BuildNotification();
-            AppNotificationManager.Default.Show(notification);
-        }
-        catch { }
+        if (_window is null) return;
+        if (_window.IsReady)
+            _window.ShowNotification(notification, reduceMotion, position);
+        else
+            _ = ShowWhenReadyAsync(_window, notification, reduceMotion, position);
     }
 
-    private static async Task ShowWhenReadyAsync(Runvoke.WinUI.NotificationWindow window, string title, string message, bool reduceMotion, string? position)
+    private static async Task ShowWhenReadyAsync(Runvoke.WinUI.NotificationWindow window, DesktopNotification notification, bool reduceMotion, string? position)
     {
         try
         {
             await window.ReadyTask.ConfigureAwait(true);
-            window.DispatcherQueue.TryEnqueue(() => window.ShowNotification(title, message, reduceMotion, position));
+            window.DispatcherQueue.TryEnqueue(() => window.ShowNotification(notification, reduceMotion, position));
         }
         catch (ObjectDisposedException) { }
     }
@@ -61,8 +39,5 @@ public sealed class NotificationService : IDisposable
     {
         try { _window?.Close(); } catch { }
         _window = null;
-        if (!_registered) return;
-        try { AppNotificationManager.Default.Unregister(); } catch { }
-        _registered = false;
     }
 }
