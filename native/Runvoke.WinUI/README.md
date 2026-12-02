@@ -24,7 +24,7 @@ dotnet build native/Runvoke.WinUI/Runvoke.WinUI.csproj -c Debug -p:Platform=x64
 
 ## 原生预览发布
 
-原生预览通过 `native-v<版本>` 标签触发 `.github/workflows/release-native.yml`，构建 x64 MSIX 并发布到 OSS 的 `latest-native-prerelease.json`，不会影响现有 Tauri 更新。
+原生预览通过 `native-v<版本>` 标签触发 `.github/workflows/release-native.yml`，预览标签使用 `-dev.N` 后缀，构建 x64 MSIX 并发布到 OSS 的 `latest-native-prerelease.json`，不会影响现有 Tauri 更新。
 
 - `Runvoke.WinUI.csproj` 的 `<Version>` 必须与标签一致，例如 `0.1.20-dev.1`。
 - `<AssemblyVersion>` 与 `Package.appxmanifest` 的 `Identity Version` 使用四段数字，例如 `0.1.20.1`。
