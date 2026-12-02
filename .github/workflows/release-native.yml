@@ -28,7 +28,7 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG
           if ($tag -notmatch '^native-v(?<version>\d+\.\d+\.\d+(?:-dev\.\d+)?)$') {
-            throw "Native release tags must match native-vMAJOR.MINOR.PATCH[-dev.N], for example native-v0.1.20-dev.1."
+            throw "Native release tags must match native-vMAJOR.MINOR.PATCH[-dev.N], for example native-v0.2.0-dev.1."
           }
           $version = $Matches.version
           if ($version -match '^(?<core>\d+\.\d+\.\d+)-dev\.(?<build>\d+)$') {
