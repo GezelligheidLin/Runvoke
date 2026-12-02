@@ -21,3 +21,4 @@ native/obj/
 .vs/
 /packages*/
 *.csproj.user
+native/Runvoke.Setup/Payload/

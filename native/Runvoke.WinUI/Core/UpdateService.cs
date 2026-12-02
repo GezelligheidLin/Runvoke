@@ -176,12 +176,72 @@ public sealed class UpdateService
     public void LaunchInstaller(string packagePath)
     {
         if (!File.Exists(packagePath)) throw new FileNotFoundException("更新包不存在。", packagePath);
+        var extension = Path.GetExtension(packagePath);
+        if (string.Equals(extension, ".msix", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".msixbundle", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".appx", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".appxbundle", StringComparison.OrdinalIgnoreCase))
+        {
+            InstallPackage(packagePath);
+            return;
+        }
         Process.Start(new ProcessStartInfo
         {
             FileName = packagePath,
             UseShellExecute = true,
             Verb = "open",
         });
+    }
+
+    private static void InstallPackage(string packagePath)
+    {
+        const string script = """
+            $ErrorActionPreference = 'Stop'
+            try {
+                Add-AppxPackage -Path $env:RUNVOKE_UPDATE_PACKAGE -ForceApplicationShutdown
+                if ($env:RUNVOKE_UPDATE_FAMILY) {
+                    Start-Process ('shell:AppsFolder\' + $env:RUNVOKE_UPDATE_FAMILY + '!App')
+                }
+            } catch {
+                $directory = Join-Path $env:TEMP 'Runvoke'
+                New-Item -ItemType Directory -Path $directory -Force | Out-Null
+                $_ | Out-String | Set-Content (Join-Path $directory 'update-install-error.log')
+                try {
+                    Add-Type -AssemblyName PresentationFramework
+                    [System.Windows.MessageBox]::Show("更新安装失败，请手动安装下载的更新包。`n`n" + $_.Exception.Message, 'Runvoke 更新') | Out-Null
+                } catch { }
+            }
+            """;
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        var start = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+        };
+        start.ArgumentList.Add("-NoProfile");
+        start.ArgumentList.Add("-NonInteractive");
+        start.ArgumentList.Add("-ExecutionPolicy");
+        start.ArgumentList.Add("Bypass");
+        start.ArgumentList.Add("-EncodedCommand");
+        start.ArgumentList.Add(encoded);
+        start.Environment["RUNVOKE_UPDATE_PACKAGE"] = packagePath;
+        var family = CurrentPackageFamilyName();
+        if (!string.IsNullOrWhiteSpace(family)) start.Environment["RUNVOKE_UPDATE_FAMILY"] = family;
+        Process.Start(start);
+    }
+
+    private static string? CurrentPackageFamilyName()
+    {
+        try
+        {
+            return Windows.ApplicationModel.Package.Current.Id.FamilyName;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static (string? Url, string? Signature, string? Sha256) ReadPlatform(JsonElement root)

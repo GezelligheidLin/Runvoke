@@ -102,8 +102,39 @@ jobs:
           Set-Content "$($package.FullName).sig" $signature -NoNewline -Encoding ascii
           $certificate = Get-ChildItem "Cert:\CurrentUser\My\$env:NATIVE_CERT_THUMBPRINT"
           Export-Certificate -Cert $certificate -FilePath (Join-Path $package.DirectoryName 'Runvoke-Signing.cer') -Type CERT | Out-Null
+          $runtime = Get-ChildItem (Join-Path $package.DirectoryName 'Dependencies/x64') -Filter 'Microsoft.WindowsAppRuntime.*.msix' |
+            Select-Object -First 1
+          if (-not $runtime) { throw 'Windows App Runtime dependency was not generated.' }
+          $payload = Join-Path $env:GITHUB_WORKSPACE 'native/Runvoke.Setup/Payload'
+          Remove-Item $payload -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $payload -Force | Out-Null
+          Copy-Item $package.FullName (Join-Path $payload 'Runvoke.msix')
+          Copy-Item $runtime.FullName (Join-Path $payload 'WindowsAppRuntime.msix')
+          Copy-Item (Join-Path $package.DirectoryName 'Runvoke-Signing.cer') (Join-Path $payload 'Runvoke-Signing.cer')
+          Copy-Item 'native/installer/install.ps1' (Join-Path $payload 'install.ps1')
           "NATIVE_PACKAGE=$($package.FullName)" >> $env:GITHUB_ENV
           "NATIVE_PACKAGE_DIR=$($package.DirectoryName)" >> $env:GITHUB_ENV
+          "NATIVE_RUNTIME=$($runtime.FullName)" >> $env:GITHUB_ENV
+
+      - name: Build setup bootstrapper
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $version = $tag.Substring('native-v'.Length)
+          $output = Join-Path $env:RUNNER_TEMP 'runvoke-setup'
+          Remove-Item $output -Recurse -Force -ErrorAction SilentlyContinue
+          dotnet publish 'native/Runvoke.Setup/Runvoke.Setup.csproj' `
+            -c Release `
+            -r win-x64 `
+            -p:Version=$version `
+            -p:StripSymbols=true `
+            -o $output
+          if ($LASTEXITCODE -ne 0) { throw 'NativeAOT setup build failed.' }
+          $executable = Join-Path $output 'Runvoke.Setup.exe'
+          if (-not (Test-Path $executable)) { throw 'Setup executable was not generated.' }
+          $target = Join-Path $env:RUNNER_TEMP "Runvoke-Setup_$version.exe"
+          Copy-Item $executable $target -Force
+          "NATIVE_SETUP=$target" >> $env:GITHUB_ENV
 
       - name: Validate OSS configuration
         shell: pwsh
@@ -181,7 +212,7 @@ jobs:
           $manifestName = if ($isPreRelease) { 'latest-native-prerelease.json' } else { 'latest-native.json' }
           $package = Get-Item $env:NATIVE_PACKAGE
           $releasePath = "oss://$($env:ALIYUN_OSS_BUCKET)/runvoke/releases/$tag"
-          foreach ($asset in @($package.FullName, "$($package.FullName).sig", (Join-Path $package.DirectoryName 'Runvoke-Signing.cer'))) {
+          foreach ($asset in @($package.FullName, "$($package.FullName).sig", (Join-Path $package.DirectoryName 'Runvoke-Signing.cer'), $env:NATIVE_SETUP)) {
             $destination = "$releasePath/$([System.IO.Path]::GetFileName($asset))"
             & $ossutil cp $asset $destination -f
             if ($LASTEXITCODE -ne 0) { throw "Failed to upload $([System.IO.Path]::GetFileName($asset)) to OSS." }
@@ -200,3 +231,4 @@ jobs:
             ${{ env.NATIVE_PACKAGE }}
             ${{ env.NATIVE_PACKAGE }}.sig
             ${{ env.NATIVE_PACKAGE_DIR }}/Runvoke-Signing.cer
+            ${{ env.NATIVE_SETUP }}

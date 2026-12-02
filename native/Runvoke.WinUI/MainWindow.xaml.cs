@@ -1963,7 +1963,9 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             });
             var package = await _updates.DownloadAndPrepareAsync(update, progress);
             _updates.LaunchInstaller(package);
-            UpdateStatusText.Text = "更新包已启动安装程序";
+            UpdateStatusText.Text = "正在安装更新，应用即将退出…";
+            await Task.Delay(1500);
+            Microsoft.UI.Xaml.Application.Current.Exit();
         }
         catch (Exception error) { await ShowErrorAsync("安装更新失败", error); }
     }
