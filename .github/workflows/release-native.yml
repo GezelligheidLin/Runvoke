@@ -162,14 +162,7 @@ jobs:
           if ($isMigration) {
             if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) { throw 'Missing secret TAURI_SIGNING_PRIVATE_KEY.' }
             $keyPath = Join-Path $env:RUNNER_TEMP 'tauri-signing.key'
-            $key = $env:TAURI_SIGNING_PRIVATE_KEY.Trim()
-            if ($key -notmatch 'untrusted comment') {
-              try {
-                $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($key))
-                if ($decoded -match 'untrusted comment') { $key = $decoded }
-              } catch { }
-            }
-            [IO.File]::WriteAllText($keyPath, $key)
+            [IO.File]::WriteAllText($keyPath, $env:TAURI_SIGNING_PRIVATE_KEY.Trim())
             "TAURI_MIGRATION_KEY=$keyPath" >> $env:GITHUB_ENV
           }
           "NATIVE_SETUP=$target" >> $env:GITHUB_ENV
