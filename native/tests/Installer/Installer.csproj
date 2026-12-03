@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <StartupObject>InstallerTests</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Runvoke.Setup/*.cs" Link="Setup/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

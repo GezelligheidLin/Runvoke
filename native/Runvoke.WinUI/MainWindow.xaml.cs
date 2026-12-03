@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private bool _windowActive = true;
     private bool _loadingSettings;
     private UpdateInfo? _pendingUpdate;
+    private bool _installingUpdate;
     private DispatcherQueueTimer? _updateTimer;
     private readonly HashSet<string> _userStoppedRuns = [];
     private List<ProjectConfig>? _projectOrderBeforeDrag;
@@ -219,6 +220,9 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         AttachProjectDrag();
         BuildMcpToolToggles();
         NotifPositionPillHost.Loaded += (_, _) => UpdateNotificationPositionPill(animate: false);
+        // The pill host sits in a Collapsed panel at startup, so its width is zero until the
+        // section is first shown; reposition when it gains a real size instead of staying at (0,0).
+        NotifPositionPillHost.SizeChanged += (_, _) => UpdateNotificationPositionPill(animate: false);
         if (string.Equals(Environment.GetEnvironmentVariable("RUNVOKE_SHOW_TESTS"), "1", StringComparison.Ordinal))
             TestSettingsItem.Visibility = Visibility.Visible;
         // Tray and notification window creation is deferred to the first activation, when the window handle is stable.
@@ -275,7 +279,6 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
                 var tray = _tray ??= new TrayService(handle, ActivateWindow, StopAllFromTrayAsync, ExitFromTray);
                 tray.SetVisible(_settings.MinimizeToTray);
                 EnsureNotificationWindow(handle);
-                _notificationWindow?.SetTheme(_settings.Theme == "dark" ? ElementTheme.Dark : ElementTheme.Light);
             }
         };
         _core.RuntimeStatusChanged += (_, status) => DispatcherQueue.TryEnqueue(() => ApplyRuntimeStatus(status));
@@ -301,8 +304,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             });
         };
         UpdateLogFilterButtons();
-        _ = LoadWorkspaceAsync();
-        _ = LoadSettingsAsync();
+        _ = DiagnosticLog.ObserveAsync(LoadWorkspaceAsync(), "Startup.LoadWorkspace");
+        _ = DiagnosticLog.ObserveAsync(LoadSettingsAsync(), "Startup.LoadSettings");
         _updateTimer = DispatcherQueue.CreateTimer();
         _updateTimer.Interval = TimeSpan.FromMinutes(30);
         _updateTimer.Tick += async (_, _) => await CheckForUpdateAsync(false);
@@ -314,8 +317,19 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private void EnsureNotificationWindow(IntPtr ownerHandle)
     {
         if (_notificationWindow is not null) return;
-        _notificationWindow = new NotificationWindow();
-        _notifications.Initialize(_notificationWindow, _settings.NotificationPosition, _settings.ReduceMotion, _settings.NotificationStacking, ownerHandle);
+        try
+        {
+            var window = new NotificationWindow();
+            _notifications.Initialize(window, _settings.NotificationPosition, _settings.ReduceMotion, _settings.NotificationStacking, ownerHandle);
+            _notificationWindow = window;
+            window.SetTheme(_settings.Theme == "dark" ? ElementTheme.Dark : ElementTheme.Light);
+        }
+        catch (Exception error)
+        {
+            DiagnosticLog.Error("EnsureNotificationWindow", error);
+            _notifications.Dispose();
+            _notificationWindow = null;
+        }
     }
 
     private void ActivateWindow()
@@ -1031,8 +1045,10 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     {
         var theme = _settings.Theme == "dark" ? ElementTheme.Dark : ElementTheme.Light;
         DropRoot.RequestedTheme = theme;
-        _notificationWindow?.SetTheme(theme);
+        try { _notificationWindow?.SetTheme(theme); }
+        catch (Exception error) { DiagnosticLog.Error("Notification.SetTheme", error); }
         ApplyTitleBarTheme(theme == ElementTheme.Dark);
+        DiagnosticLog.Info("Theme.Applied", _settings.Theme);
     }
 
     private void ApplyTitleBarTheme(bool dark)
@@ -1505,10 +1521,10 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             batch.End();
             await Task.WhenAny(finished.Task, Task.Delay(1200));
         }
-        catch
+        catch (Exception error)
         {
-            // The reveal is decoration; the theme itself must always land unless a newer click owns it.
-            if (ReferenceEquals(_revealCts, cts)) ApplyTheme();
+            DiagnosticLog.Error("Theme.Reveal", error);
+            if (ReferenceEquals(_revealCts, cts) && DropRoot.RequestedTheme != target) ApplyTheme();
         }
         finally
         {
@@ -1893,6 +1909,12 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         catch (Exception error) { await ShowErrorAsync("打开配置目录失败", error); }
     }
 
+    private async void OpenDiagnosticDirectoryButton_Click(object sender, RoutedEventArgs args)
+    {
+        try { DiagnosticLog.OpenDirectory(); }
+        catch (Exception error) { await ShowErrorAsync("打开诊断日志失败", error); }
+    }
+
     private async void CheckUpdatesButton_Click(object sender, RoutedEventArgs args)
     {
         await CheckForUpdateAsync(true);
@@ -1908,6 +1930,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private async Task CheckForUpdateAsync(bool showResult)
     {
+        if (_installingUpdate) return;
         if (showResult) UpdateStatusText.Text = "正在检查更新…";
         try
         {
@@ -1929,6 +1952,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         catch (Exception error)
         {
             if (showResult) { UpdateStatusText.Text = "检查更新失败"; await ShowErrorAsync("检查更新失败", error); }
+            else DiagnosticLog.Error("Update.AutoCheck", error);
         }
     }
 
@@ -1947,11 +1971,18 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private async Task ConfirmAndInstallUpdateAsync(UpdateInfo update, FrameworkElement? anchor = null)
     {
-        var previewNotice = update.Preview ? "这是预览版本，可能不稳定。\n\n" : string.Empty;
-        var confirmMessage = $"{previewNotice}{(string.IsNullOrWhiteSpace(update.Notes) ? string.Empty : update.Notes + "\n\n")}安装前会停止所有活动项目任务，停止失败时不会继续。是否下载并安装？";
-        if (!await ConfirmAsync(anchor, $"安装 Runvoke {update.Version}。{confirmMessage}", "停止任务并安装", true)) return;
+        if (_installingUpdate) return;
+        _installingUpdate = true;
+        var restoreMcp = false;
+        var installing = false;
         try
         {
+            var previewNotice = update.Preview ? "这是预览版本，可能不稳定。\n\n" : string.Empty;
+            var confirmMessage = $"{previewNotice}{(string.IsNullOrWhiteSpace(update.Notes) ? string.Empty : update.Notes + "\n\n")}安装前会停止所有活动项目任务，停止失败时不会继续。是否下载并安装？";
+            if (!await ConfirmAsync(anchor, $"安装 Runvoke {update.Version}。{confirmMessage}", "停止任务并安装", true)) return;
+            RootGrid.IsHitTestVisible = false;
+            restoreMcp = _settings.McpEnabled;
+            await _mcp.StopAsync();
             await StopAllForUserAsync();
             UpdateStatusText.Text = "正在下载更新…";
             var progress = new Progress<UpdateDownloadProgress>(value =>
@@ -1961,12 +1992,28 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
                     : $"正在下载更新… {value.Received / 1024 / 1024} MB";
             });
             var package = await _updates.DownloadAndPrepareAsync(update, progress);
+            await StopAllForUserAsync();
             _updates.LaunchInstaller(package);
+            installing = true;
+            DiagnosticLog.Info("Update.InstallerStarted", update.Version);
             UpdateStatusText.Text = "正在安装更新，应用即将退出…";
-            await Task.Delay(1500);
+            _updateTimer?.Stop();
             Microsoft.UI.Xaml.Application.Current.Exit();
         }
         catch (Exception error) { await ShowErrorAsync("安装更新失败", error); }
+        finally
+        {
+            if (!installing)
+            {
+                RootGrid.IsHitTestVisible = true;
+                if (restoreMcp)
+                {
+                    try { await StartMcpAsync(); }
+                    catch (Exception error) { await ShowErrorAsync("恢复 MCP 服务失败", error); }
+                }
+            }
+            _installingUpdate = false;
+        }
     }
 
     private async Task StartMcpAsync()
@@ -2601,6 +2648,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private async Task ToggleProjectTaskAsync(ProjectConfig project, ProjectTask task)
     {
+        if (_installingUpdate) return;
         // Show the project so its run record and logs are visible right after the action.
         SelectedProject = project;
         var active = Runs.FirstOrDefault(run => run.ProjectId == project.Id && run.TaskId == task.Id && IsActiveRun(run));
@@ -2981,6 +3029,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void StartTaskButton_Click(object sender, RoutedEventArgs args)
     {
+        if (_installingUpdate) return;
         if ((sender as Button)?.Tag is not ProjectTask task || SelectedProject is null) return;
         var active = Runs.FirstOrDefault(run => run.ProjectId == SelectedProject.Id && run.TaskId == task.Id && run.State is ("starting" or "running" or "stopping"));
         try
@@ -3000,6 +3049,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void RunTemporaryCommandButton_Click(object sender, RoutedEventArgs args)
     {
+        if (_installingUpdate) return;
         if (SelectedProject is null || string.IsNullOrWhiteSpace(TemporaryCommandTextBox.Text)) return;
         try
         {
@@ -3484,7 +3534,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private Task ShowErrorAsync(string title, Exception error)
     {
-        ShowToast($"{title}：{error.Message}", true);
+        DiagnosticLog.Error(title, error);
+        ShowToast(DiagnosticLog.Redact($"{title}：{error.Message}"), true);
         return Task.CompletedTask;
     }
 }

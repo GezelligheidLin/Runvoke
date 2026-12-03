@@ -66,9 +66,13 @@ public sealed class TrayService : IDisposable
     {
         if (message == WmTray)
         {
-            var eventCode = unchecked((uint)lParam.ToInt64());
-            if (eventCode == WmLButtonDblClk) _activate();
-            else if (eventCode == WmRButtonUp) ShowMenu();
+            try
+            {
+                var eventCode = unchecked((uint)lParam.ToInt64());
+                if (eventCode == WmLButtonDblClk) _activate();
+                else if (eventCode == WmRButtonUp) ShowMenu();
+            }
+            catch (Exception error) { DiagnosticLog.Error("Tray.WndProc", error); }
         }
         return CallWindowProc(_originalWndProc, hwnd, message, wParam, lParam);
     }
@@ -85,7 +89,7 @@ public sealed class TrayService : IDisposable
         var command = TrackPopupMenu(menu, 0x0100, point.X, point.Y, 0, _windowHandle, IntPtr.Zero);
         DestroyMenu(menu);
         if (command == MenuShow) _activate();
-        else if (command == MenuStopAll) _ = _stopAll();
+        else if (command == MenuStopAll) _ = DiagnosticLog.ObserveAsync(_stopAll(), "Tray.StopAll");
         else if (command == MenuExit) _exit();
     }
 

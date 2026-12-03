@@ -72,4 +72,8 @@ cargo check --manifest-path src-tauri/Cargo.toml
 
 `feature/winui3-csharp-rewrite` 的原生客户端使用 WinUI 3、C#/.NET 8 和 Windows App SDK，代码位于 `native/Runvoke.WinUI`。现有 Tauri/Vue/Rust 客户端在迁移完成前继续保留；原生客户端必须兼容 `projects.json`、任务与运行实例模型，并逐步复用或等价实现 Rust 的进程隐藏、子进程树回收、终端日志解析、敏感信息脱敏、更新签名校验和 MCP 回环认证。修改原生客户端时，优先在可用的 Windows + .NET SDK 环境执行 `dotnet restore`、`dotnet build`，当前环境缺少 SDK 时须在交付说明中明确记录。
 
+原生发布采用 NSIS 当前用户安装，支持本地可写目录，默认 `%LOCALAPPDATA%/Programs/Runvoke`；`WindowsPackageType=None` 与 .NET/WindowsAppSDK 双自包含，使用完整 Visual Studio MSBuild 发布。安装 UI 与 NativeAOT helper 分离，升级等待进程退出并沿用原目录，使用清单、暂存和备份恢复；卸载保留配置日志及未知文件。旧 MSIX/Tauri 先备份校验，冲突不覆盖、清理失败不报成功。更新验证真实 minisign 公钥签名与 SHA256，不导入根证书。验证中文空格路径、运行中拒绝安装、退出握手、迁移冲突和失败恢复、篡改包拒绝及卸载保留数据。
+
+原生诊断日志通过“设置 → 项目配置 → 诊断日志”打开，本机 `Runvoke/logs/native-errors.log` 按大小轮转。记录启动、主题/通知生命周期、已捕获错误和 WinUI/AppDomain/未观察任务异常，带版本、会话、HRESULT 与堆栈；已知令牌及项目环境变量须脱敏，不记录配置全文与请求体。验证并发写入、轮转、脱敏和异常退出标记；重启收集可访问的 WER 摘要，原生 fail-fast 仍需系统报告/转储支持。
+
 原生日志改动需运行 `dotnet run --project native/tests/TerminalLogs/TerminalLogs.csproj`。使用真实窗口验证连续进度只更新原行、向上阅读时新增日志和历史淘汰均不移动视口、回到底部后能继续跟随。

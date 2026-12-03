@@ -56,6 +56,10 @@ Runvoke 是一个本地桌面项目启动器，解决多个开发项目需要分
 
 在 `feature/winui3-csharp-rewrite` 上，Runvoke 同步维护 Windows 原生客户端：UI 使用 WinUI 3、C#/.NET 8 和 Windows App SDK，入口位于 `native/Runvoke.WinUI`。现有 Tauri/Vue/Rust 客户端继续作为功能基线，直到原生客户端完成 parity；项目配置 JSON、`taskId`/`runId` 隔离、进程树回收、日志有界解析、MCP 认证和更新安全约束必须保持兼容。原生客户端不得通过 shell 启动用户配置的软件源，进程窗口必须隐藏，停止操作必须按运行实例回收完整子进程树。
 
+原生客户端部署为无包身份 WinUI，使用 NSIS 当前用户自选目录安装，.NET/Windows App SDK 双自包含，使用完整 Visual Studio MSBuild 发布。安装 UI 与 NativeAOT 辅助程序分离，升级继承原目录并等待旧进程退出；文件清单、暂存和备份恢复保证失败可诊断，卸载保留配置日志及未知文件。MSIX/Tauri 数据先备份并校验，冲突不覆盖，旧版清理失败不报告成功。EXE 更新必须真正验证内置公钥 minisign 签名与 SHA256，暂不提供受信任发布者签名，不导入自签名根证书。
+
+原生客户端必须在“设置 → 项目配置”提供诊断日志入口，轮转保存启动、主题/通知生命周期、界面已捕获错误和 WinUI/AppDomain/未观察任务异常，包含版本、会话、HRESULT 与堆栈。已知令牌和项目环境变量必须脱敏，不记录配置全文与 MCP 请求体；重启标记上次非正常退出并收集可访问的 WER 摘要，不能将托管异常处理宣称为原生 fail-fast 的完整防护。
+
 ## AI 工作规则
 
 - 先阅读根目录 `AGENTS.md`，保持现有技术栈、架构和编码约定。

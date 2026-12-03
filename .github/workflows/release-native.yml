@@ -22,19 +22,23 @@ jobs:
           dotnet-version: 8.0.x
 
       - uses: pnpm/action-setup@v4
-        if: startsWith(github.ref_name, 'migration-')
         with:
           version: 10.14.0
 
       - uses: actions/setup-node@v4
-        if: startsWith(github.ref_name, 'migration-')
         with:
-          node-version: 23
+          node-version: 24
           cache: pnpm
 
-      - name: Install Tauri CLI
-        if: startsWith(github.ref_name, 'migration-')
-        run: pnpm install --frozen-lockfile
+      - name: Install signing CLI and NSIS
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) {
+            choco install nsis --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed.' }
+          }
 
       - name: Verify native release tag
         shell: pwsh
@@ -44,224 +48,117 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG
           if ($tag -notmatch '^(?:native|migration)-v(?<version>\d+\.\d+\.\d+(?:-dev\.\d+)?)$') {
-            throw "Native release tags must match native-vMAJOR.MINOR.PATCH[-dev.N] or migration-vMAJOR.MINOR.PATCH[-dev.N]."
+            throw 'Invalid native release tag.'
           }
           $version = $Matches.version
-          if ($version -match '^(?<core>\d+\.\d+\.\d+)-dev\.(?<build>\d+)$') {
-            $identity = "$($Matches.core).$($Matches.build)"
-          } else {
-            $identity = "$version.0"
-          }
-
-          $project = Get-Content 'native/Runvoke.WinUI/Runvoke.WinUI.csproj' -Raw
-          if ($project -notmatch '<Version>([^<]+)</Version>') { throw 'Native project is missing <Version>.' }
-          if ($Matches[1].Trim() -ne $version) { throw "Tag version $version does not match project <Version> $($Matches[1].Trim())." }
-          if ($project -notmatch '<AssemblyVersion>([^<]+)</AssemblyVersion>') { throw 'Native project is missing <AssemblyVersion>.' }
-          if ($Matches[1].Trim() -ne $identity) { throw "MSIX identity version must be $identity, found $($Matches[1].Trim())." }
-
-          $manifest = Get-Content 'native/Runvoke.WinUI/Package.appxmanifest' -Raw
-          if ($manifest -notmatch '<Identity [^>]*Version="([^"]+)"') { throw 'Package.appxmanifest is missing Identity Version.' }
-          if ($Matches[1] -ne $identity) { throw "Package.appxmanifest Identity Version must be $identity, found $($Matches[1])." }
-
+          $identity = if ($version -match '^(?<core>\d+\.\d+\.\d+)-dev\.(?<build>\d+)$') { "$($Matches.core).$($Matches.build)" } else { "$version.0" }
+          $project = [xml](Get-Content 'native/Runvoke.WinUI/Runvoke.WinUI.csproj' -Raw)
+          if ($project.Project.PropertyGroup.Version -ne $version) { throw 'Tag and native Version differ.' }
+          if ($project.Project.PropertyGroup.AssemblyVersion -ne $identity) { throw 'Tag and native AssemblyVersion differ.' }
+          if ($project.Project.PropertyGroup.WindowsPackageType -ne 'None') { throw 'Native release must use unpackaged deployment.' }
           $branches = @(git branch -r --contains $env:RELEASE_SHA)
-          $allowed = @('origin/develop', 'origin/feature/winui3-csharp-rewrite')
-          if (-not ($branches | Where-Object { $allowed -contains $_.Trim() })) {
-            throw "$tag must be created from origin/develop or origin/feature/winui3-csharp-rewrite."
+          if (-not ($branches | Where-Object { $_.Trim() -in @('origin/develop', 'origin/feature/winui3-csharp-rewrite') })) {
+            throw 'Native tag must be on develop or the native feature branch.'
           }
+          "NATIVE_VERSION=$version" >> $env:GITHUB_ENV
+          "NATIVE_FILE_VERSION=$identity" >> $env:GITHUB_ENV
 
-      - name: Import signing certificate
+      - name: Run native regression checks
         shell: pwsh
-        env:
-          NATIVE_SIGNING_PFX_BASE64: ${{ secrets.NATIVE_SIGNING_PFX_BASE64 }}
-          NATIVE_SIGNING_PFX_PASSWORD: ${{ secrets.NATIVE_SIGNING_PFX_PASSWORD }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:NATIVE_SIGNING_PFX_BASE64)) { throw 'Missing secret NATIVE_SIGNING_PFX_BASE64.' }
-          if ([string]::IsNullOrWhiteSpace($env:NATIVE_SIGNING_PFX_PASSWORD)) { throw 'Missing secret NATIVE_SIGNING_PFX_PASSWORD.' }
-          $pfxPath = Join-Path $env:RUNNER_TEMP 'runvoke-signing.pfx'
-          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:NATIVE_SIGNING_PFX_BASE64))
-          $secure = ConvertTo-SecureString $env:NATIVE_SIGNING_PFX_PASSWORD -AsPlainText -Force
-          $certificate = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $secure
-          $manifest = [xml](Get-Content 'native/Runvoke.WinUI/Package.appxmanifest' -Raw)
-          $publisher = $manifest.Package.Identity.Publisher
-          if ($certificate.Subject -ne $publisher) {
-            throw "Signing certificate subject $($certificate.Subject) does not match package Publisher $publisher."
+          foreach ($project in @('TerminalLogs', 'Diagnostics', 'Updates', 'Installer')) {
+            dotnet run --project "native/tests/$project/$project.csproj"
+            if ($LASTEXITCODE -ne 0) { throw "$project checks failed." }
           }
-          "NATIVE_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
 
-      - name: Build signed MSIX package
+      - name: Publish self-contained native application
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
           if (-not $msbuild) { throw 'MSBuild was not found.' }
-          & $msbuild 'native/Runvoke.WinUI/Runvoke.WinUI.csproj' `
-            -restore `
-            -p:Configuration=Release `
-            -p:Platform=x64 `
-            -p:RuntimeIdentifier=win-x64 `
-            -p:GenerateAppxPackageOnBuild=true `
-            -p:AppxBundle=Never `
-            -p:UapAppxPackageBuildMode=SideloadOnly `
-            -p:AppxPackageSigningEnabled=true `
-            -p:PackageCertificateThumbprint=$env:NATIVE_CERT_THUMBPRINT `
-            -v:m
-          if ($LASTEXITCODE -ne 0) { throw 'MSIX build failed.' }
+          $payload = Join-Path $env:RUNNER_TEMP 'runvoke-native-payload'
+          & $msbuild 'native/Runvoke.WinUI/Runvoke.WinUI.csproj' -restore -t:Publish `
+            -p:Configuration=Release -p:Platform=x64 -p:RuntimeIdentifier=win-x64 `
+            "-p:PublishDir=$payload/" -v:m
+          if ($LASTEXITCODE -ne 0) { throw 'Native publish failed.' }
+          dotnet publish 'native/Runvoke.Setup/Runvoke.Setup.csproj' -c Release -r win-x64 `
+            -p:Version=$env:NATIVE_VERSION -p:StripSymbols=true -o $payload
+          if ($LASTEXITCODE -ne 0) { throw 'Installer helper publish failed.' }
+          foreach ($file in @('Runvoke.WinUI.exe', 'Runvoke.Setup.exe', 'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'Runvoke.WinUI.pri', 'App.xbf', 'MainWindow.xbf')) {
+            if (-not (Test-Path (Join-Path $payload $file))) { throw "Missing runtime file $file." }
+          }
+          Get-ChildItem $payload -Filter '*.pdb' -Recurse | Remove-Item
+          $files = @(Get-ChildItem $payload -File -Recurse | ForEach-Object { [IO.Path]::GetRelativePath($payload, $_.FullName) })
+          ConvertTo-Json -InputObject $files | Set-Content (Join-Path $payload 'install-files.json') -Encoding utf8
+          "NATIVE_PAYLOAD=$payload" >> $env:GITHUB_ENV
 
-      - name: Locate signed package
+      - name: Build NSIS installer
         shell: pwsh
         run: |
-          $package = Get-ChildItem 'native/Runvoke.WinUI' -Recurse -Filter 'Runvoke.WinUI_*.msix' |
-            Where-Object { $_.FullName -notmatch '\\Dependencies\\' } |
-            Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $package) { throw 'MSIX package was not generated.' }
-          $signature = $env:NATIVE_CERT_THUMBPRINT.ToLowerInvariant()
-          Set-Content "$($package.FullName).sig" $signature -NoNewline -Encoding ascii
-          $certificate = Get-ChildItem "Cert:\CurrentUser\My\$env:NATIVE_CERT_THUMBPRINT"
-          Export-Certificate -Cert $certificate -FilePath (Join-Path $package.DirectoryName 'Runvoke-Signing.cer') -Type CERT | Out-Null
-          $runtime = Get-ChildItem (Join-Path $package.DirectoryName 'Dependencies/x64') -Filter 'Microsoft.WindowsAppRuntime.*.msix' |
-            Select-Object -First 1
-          if (-not $runtime) { throw 'Windows App Runtime dependency was not generated.' }
-          $payload = Join-Path $env:GITHUB_WORKSPACE 'native/Runvoke.Setup/Payload'
-          Remove-Item $payload -Recurse -Force -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Path $payload -Force | Out-Null
-          Copy-Item $package.FullName (Join-Path $payload 'Runvoke.msix')
-          Copy-Item $runtime.FullName (Join-Path $payload 'WindowsAppRuntime.msix')
-          Copy-Item (Join-Path $package.DirectoryName 'Runvoke-Signing.cer') (Join-Path $payload 'Runvoke-Signing.cer')
-          Copy-Item 'native/installer/install.ps1' (Join-Path $payload 'install.ps1')
-          "NATIVE_PACKAGE=$($package.FullName)" >> $env:GITHUB_ENV
-          "NATIVE_PACKAGE_DIR=$($package.DirectoryName)" >> $env:GITHUB_ENV
-          "NATIVE_RUNTIME=$($runtime.FullName)" >> $env:GITHUB_ENV
+          $migration = '${{ github.ref_name }}'.StartsWith('migration-')
+          $name = if ($migration) { 'Runvoke-Migrate' } else { 'Runvoke-Setup' }
+          $setup = Join-Path $env:RUNNER_TEMP "${name}_$($env:NATIVE_VERSION)_x64.exe"
+          $arguments = @('/INPUTCHARSET', 'UTF8', "/DAPP_VERSION=$env:NATIVE_VERSION", "/DFILE_VERSION=$env:NATIVE_FILE_VERSION", "/DPAYLOAD_DIR=$env:NATIVE_PAYLOAD", "/DOUTPUT_FILE=$setup")
+          if ($migration) { $arguments += '/DMIGRATE_TAURI' }
+          & "${env:ProgramFiles(x86)}/NSIS/makensis.exe" @arguments 'native/installer/runvoke.nsi'
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS build failed.' }
+          "NATIVE_SETUP=$setup" >> $env:GITHUB_ENV
 
-      - name: Build setup bootstrapper
+      - name: Prepare update signing key
         shell: pwsh
-        timeout-minutes: 10
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          $tag = '${{ github.ref_name }}'
-          $version = $tag -replace '^(native|migration)-v', ''
-          $isMigration = $tag.StartsWith('migration-')
-          $payload = Join-Path $env:GITHUB_WORKSPACE 'native/Runvoke.Setup/Payload'
-          $marker = Join-Path $payload 'migrate.flag'
-          Remove-Item $marker -Force -ErrorAction SilentlyContinue
-          if ($isMigration) { Set-Content $marker 'migration' -Encoding ascii }
-          $output = Join-Path $env:RUNNER_TEMP 'runvoke-setup'
-          Remove-Item $output -Recurse -Force -ErrorAction SilentlyContinue
-          dotnet publish 'native/Runvoke.Setup/Runvoke.Setup.csproj' `
-            -c Release `
-            -r win-x64 `
-            -p:Version=$version `
-            -p:StripSymbols=true `
-            -o $output
-          if ($LASTEXITCODE -ne 0) { throw 'NativeAOT setup build failed.' }
-          $executable = Join-Path $output 'Runvoke.Setup.exe'
-          if (-not (Test-Path $executable)) { throw 'Setup executable was not generated.' }
-          $name = if ($isMigration) { 'Runvoke-Migrate' } else { 'Runvoke-Setup' }
-          $target = Join-Path $env:RUNNER_TEMP "${name}_$version.exe"
-          Copy-Item $executable $target -Force
-          if ($isMigration) {
-            if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) { throw 'Missing secret TAURI_SIGNING_PRIVATE_KEY.' }
-            $keyPath = Join-Path $env:RUNNER_TEMP 'tauri-signing.key'
-            [IO.File]::WriteAllText($keyPath, $env:TAURI_SIGNING_PRIVATE_KEY.Trim())
-            "TAURI_MIGRATION_KEY=$keyPath" >> $env:GITHUB_ENV
-          }
-          "NATIVE_SETUP=$target" >> $env:GITHUB_ENV
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) { throw 'Missing TAURI_SIGNING_PRIVATE_KEY.' }
+          $keyPath = Join-Path $env:RUNNER_TEMP 'runvoke-update-signing.key'
+          [IO.File]::WriteAllText($keyPath, $env:TAURI_SIGNING_PRIVATE_KEY.Trim())
+          "NATIVE_SIGNING_KEY=$keyPath" >> $env:GITHUB_ENV
 
-      - name: Sign Tauri migration package
-        if: startsWith(github.ref_name, 'migration-')
+      - name: Sign and verify update installer
         shell: bash
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          ./node_modules/.bin/tauri signer sign --private-key-path "$TAURI_MIGRATION_KEY" --password "" "$NATIVE_SETUP"
-          echo "TAURI_MIGRATION_SIGNATURE=$NATIVE_SETUP.sig" >> "$GITHUB_ENV"
-          echo "MIGRATION_MANIFEST=1" >> "$GITHUB_ENV"
+          ./node_modules/.bin/tauri signer sign --private-key-path "$NATIVE_SIGNING_KEY" --password "" "$NATIVE_SETUP"
+          dotnet run --project native/tests/Updates/Updates.csproj -- --verify "$NATIVE_SETUP" "$NATIVE_SETUP.sig"
 
-      - name: Validate OSS configuration
-        shell: pwsh
-        env:
-          ALIYUN_OSS_ACCESS_KEY_ID: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
-          ALIYUN_OSS_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
-          ALIYUN_OSS_BUCKET: ${{ vars.ALIYUN_OSS_BUCKET }}
-          ALIYUN_OSS_ENDPOINT: ${{ vars.ALIYUN_OSS_ENDPOINT }}
-          ALIYUN_OSS_PUBLIC_BASE_URL: ${{ vars.ALIYUN_OSS_PUBLIC_BASE_URL }}
-        run: |
-          $required = @(
-            'ALIYUN_OSS_ACCESS_KEY_ID',
-            'ALIYUN_OSS_ACCESS_KEY_SECRET',
-            'ALIYUN_OSS_BUCKET',
-            'ALIYUN_OSS_ENDPOINT',
-            'ALIYUN_OSS_PUBLIC_BASE_URL'
-          )
-          foreach ($name in $required) {
-            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
-              throw "Missing GitHub Actions Secret or Variable: $name"
-            }
-          }
-
-      - name: Create native update manifest
+      - name: Create update manifests
         shell: pwsh
         env:
           ALIYUN_OSS_PUBLIC_BASE_URL: ${{ vars.ALIYUN_OSS_PUBLIC_BASE_URL }}
         run: |
+          if ([string]::IsNullOrWhiteSpace($env:ALIYUN_OSS_PUBLIC_BASE_URL)) { throw 'Missing ALIYUN_OSS_PUBLIC_BASE_URL.' }
           $tag = '${{ github.ref_name }}'
-          $version = $tag -replace '^(native|migration)-v', ''
-          $isPreRelease = $version.Contains('-')
-          $releaseNotes = (Get-Content 'native/RELEASE_NOTES.md' -Raw).Trim()
-          if ($isPreRelease) {
-            $releaseNotes = "预览版本：可能包含未完成或不稳定的功能，建议仅用于体验新功能。`n`n$releaseNotes"
-          }
-          $package = Get-Item $env:NATIVE_PACKAGE
-          $signature = Get-Content "$($package.FullName).sig" -Raw
-          $sha256 = (Get-FileHash $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          $downloadUrl = "$($env:ALIYUN_OSS_PUBLIC_BASE_URL.TrimEnd('/'))/releases/$tag/$($package.Name)"
-          $manifestName = if ($isPreRelease) { 'latest-native-prerelease.json' } else { 'latest-native.json' }
-          $manifest = @{
-            version = $version
-            notes = $releaseNotes
-            sha256 = $sha256
-            pub_date = (Get-Date).ToUniversalTime().ToString('o')
-            platforms = @{
-              'windows-x86_64' = @{
-                signature = $signature.Trim()
-                sha256 = $sha256
-                url = $downloadUrl
-              }
-            }
-          }
-          $manifest | ConvertTo-Json -Depth 5 | Set-Content $manifestName -Encoding utf8
-
-      - name: Create Tauri migration manifest
-        if: startsWith(github.ref_name, 'migration-')
-        shell: pwsh
-        env:
-          ALIYUN_OSS_PUBLIC_BASE_URL: ${{ vars.ALIYUN_OSS_PUBLIC_BASE_URL }}
-        run: |
-          $tag = '${{ github.ref_name }}'
-          $version = $tag -replace '^(native|migration)-v', ''
+          $preview = $env:NATIVE_VERSION.Contains('-')
           $setup = Get-Item $env:NATIVE_SETUP
-          $signaturePath = $env:TAURI_MIGRATION_SIGNATURE
-          if (-not (Test-Path $signaturePath)) { throw 'Tauri migration signature is missing.' }
-          $signature = (Get-Content $signaturePath -Raw).Trim()
+          $signature = (Get-Content "$env:NATIVE_SETUP.sig" -Raw).Trim()
           $sha256 = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          $downloadUrl = "$($env:ALIYUN_OSS_PUBLIC_BASE_URL.TrimEnd('/'))/releases/$tag/$($setup.Name)"
-          $notes = "本次更新会把 Tauri 版迁移到 WinUI 原生版：安装器会自动卸载 Tauri、迁移项目配置并安装原生应用。`n`n" + (Get-Content 'native/RELEASE_NOTES.md' -Raw).Trim()
-          if ($version.Contains('-')) { $notes = "预览版本：可能包含未完成或不稳定的功能。`n`n$notes" }
+          $notes = "原生客户端改用 NSIS 安装，可选择安装目录；已有 MSIX 用户首次升级将显示迁移向导。`n`n" + (Get-Content 'native/RELEASE_NOTES.md' -Raw).Trim()
+          if ($preview) { $notes = "预览版本：可能包含未完成或不稳定的功能。`n`n$notes" }
           $manifest = @{
-            version = $version
+            version = $env:NATIVE_VERSION
             notes = $notes
             pub_date = (Get-Date).ToUniversalTime().ToString('o')
+            sha256 = $sha256
             platforms = @{
               'windows-x86_64' = @{
                 signature = $signature
                 sha256 = $sha256
-                url = $downloadUrl
+                url = "$($env:ALIYUN_OSS_PUBLIC_BASE_URL.TrimEnd('/'))/releases/$tag/$($setup.Name)"
               }
             }
           }
-          $manifest | ConvertTo-Json -Depth 5 | Set-Content 'latest-prerelease.json' -Encoding utf8
+          $manifestName = if ($preview) { 'latest-native-prerelease.json' } else { 'latest-native.json' }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content $manifestName -Encoding utf8
+          "NATIVE_MANIFEST=$manifestName" >> $env:GITHUB_ENV
+          if ($tag.StartsWith('migration-')) {
+            if (-not $preview) { throw 'Tauri migration must be a prerelease.' }
+            $manifest.notes = "本次更新将 Tauri 版迁移到 WinUI 原生版，安装时可选择目录，迁移前会备份配置。`n`n$notes"
+            $manifest | ConvertTo-Json -Depth 5 | Set-Content 'latest-prerelease.json' -Encoding utf8
+          }
 
-      - name: Upload native release to Alibaba Cloud OSS
+      - name: Upload versioned assets before update manifests
         shell: pwsh
         env:
           ALIYUN_OSS_ACCESS_KEY_ID: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
@@ -269,41 +166,41 @@ jobs:
           ALIYUN_OSS_BUCKET: ${{ vars.ALIYUN_OSS_BUCKET }}
           ALIYUN_OSS_ENDPOINT: ${{ vars.ALIYUN_OSS_ENDPOINT }}
         run: |
-          $ossutilRoot = Join-Path $env:RUNNER_TEMP 'ossutil-v1.7.19'
-          $ossutilArchive = "$ossutilRoot.zip"
-          Invoke-WebRequest -Uri 'https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil-v1.7.19-windows-amd64.zip' -OutFile $ossutilArchive
-          Expand-Archive -Path $ossutilArchive -DestinationPath $ossutilRoot -Force
-          $ossutil = Join-Path $ossutilRoot 'ossutil-v1.7.19-windows-amd64/ossutil64.exe'
+          foreach ($name in @('ALIYUN_OSS_ACCESS_KEY_ID', 'ALIYUN_OSS_ACCESS_KEY_SECRET', 'ALIYUN_OSS_BUCKET', 'ALIYUN_OSS_ENDPOINT')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name." }
+          }
+          $root = Join-Path $env:RUNNER_TEMP 'ossutil'
+          $archive = "$root.zip"
+          Invoke-WebRequest -Uri 'https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil-v1.7.19-windows-amd64.zip' -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $root -Force
+          $ossutil = Join-Path $root 'ossutil-v1.7.19-windows-amd64/ossutil64.exe'
           & $ossutil config -e $env:ALIYUN_OSS_ENDPOINT -i $env:ALIYUN_OSS_ACCESS_KEY_ID -k $env:ALIYUN_OSS_ACCESS_KEY_SECRET -L CH
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to configure ossutil.' }
-
-          $tag = '${{ github.ref_name }}'
-          $version = $tag -replace '^(native|migration)-v', ''
-          $isPreRelease = $version.Contains('-')
-          $manifestName = if ($isPreRelease) { 'latest-native-prerelease.json' } else { 'latest-native.json' }
-          $package = Get-Item $env:NATIVE_PACKAGE
-          $releasePath = "oss://$($env:ALIYUN_OSS_BUCKET)/runvoke/releases/$tag"
-          foreach ($asset in @($package.FullName, "$($package.FullName).sig", (Join-Path $package.DirectoryName 'Runvoke-Signing.cer'), $env:NATIVE_SETUP)) {
-            $destination = "$releasePath/$([System.IO.Path]::GetFileName($asset))"
-            & $ossutil cp $asset $destination -f
-            if ($LASTEXITCODE -ne 0) { throw "Failed to upload $([System.IO.Path]::GetFileName($asset)) to OSS." }
+          if ($LASTEXITCODE -ne 0) { throw 'OSS configuration failed.' }
+          $releasePath = "oss://$($env:ALIYUN_OSS_BUCKET)/runvoke/releases/${{ github.ref_name }}"
+          foreach ($asset in @($env:NATIVE_SETUP, "$env:NATIVE_SETUP.sig")) {
+            & $ossutil cp $asset "$releasePath/$([IO.Path]::GetFileName($asset))" -f
+            if ($LASTEXITCODE -ne 0) { throw 'Versioned asset upload failed.' }
           }
-          & $ossutil cp $manifestName "oss://$($env:ALIYUN_OSS_BUCKET)/runvoke/$manifestName" -f
-          if ($LASTEXITCODE -ne 0) { throw "Failed to upload $manifestName to OSS." }
-          if ($env:MIGRATION_MANIFEST -eq '1') {
+          & $ossutil cp $env:NATIVE_MANIFEST "oss://$($env:ALIYUN_OSS_BUCKET)/runvoke/$env:NATIVE_MANIFEST" -f
+          if ($LASTEXITCODE -ne 0) { throw 'Native manifest upload failed.' }
+          if ('${{ github.ref_name }}'.StartsWith('migration-')) {
             & $ossutil cp 'latest-prerelease.json' "oss://$($env:ALIYUN_OSS_BUCKET)/runvoke/latest-prerelease.json" -f
-            if ($LASTEXITCODE -ne 0) { throw 'Failed to upload latest-prerelease.json to OSS.' }
+            if ($LASTEXITCODE -ne 0) { throw 'Migration manifest upload failed.' }
           }
 
-      - name: Publish GitHub pre-release
+      - name: Remove temporary signing key
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:NATIVE_SIGNING_KEY -and (Test-Path $env:NATIVE_SIGNING_KEY)) { Remove-Item $env:NATIVE_SIGNING_KEY -Force }
+
+      - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: Runvoke ${{ github.ref_name }} (WinUI 原生)
           body_path: native/RELEASE_NOTES.md
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(github.ref_name, '-dev.') }}
           files: |
-            ${{ env.NATIVE_PACKAGE }}
-            ${{ env.NATIVE_PACKAGE }}.sig
-            ${{ env.NATIVE_PACKAGE_DIR }}/Runvoke-Signing.cer
             ${{ env.NATIVE_SETUP }}
+            ${{ env.NATIVE_SETUP }}.sig

@@ -54,7 +54,9 @@ Runvoke 是面向本地开发者的桌面项目启动器。它将多个项目的
 
 ## Windows 原生重写分支
 
-`feature/winui3-csharp-rewrite` 用于逐步重建 Windows 原生客户端，目标技术栈为 WinUI 3、C#/.NET 8 和 Windows App SDK。重写期间保留现有 Tauri 版本作为可用基线，不直接替换稳定入口；项目配置格式和 `runId` 运行实例契约保持兼容。原生入口位于 `native/Runvoke.WinUI`，已覆盖工作区、项目与任务、分组排序、拖入和导入、隐藏 PowerShell 进程、stdout/stderr 与终端进度日志、Job Object 子进程树回收、通知、托盘、更新、MCP 和 Windows 设置集成；完整 MSIX/XAML 打包仍需在安装 Visual Studio Windows App SDK 工具链的 Windows 环境完成验收。
+`feature/winui3-csharp-rewrite` 用于逐步重建 Windows 原生客户端，目标技术栈为 WinUI 3、C#/.NET 8 和 Windows App SDK。重写期间保留现有 Tauri 版本作为可用基线，不直接替换稳定入口；项目配置格式和 `runId` 运行实例契约保持兼容。原生入口位于 `native/Runvoke.WinUI`，已覆盖工作区、项目与任务、分组排序、拖入和导入、隐藏 PowerShell 进程、stdout/stderr 与终端进度日志、Job Object 子进程树回收、通知、托盘、更新、MCP 和 Windows 设置集成；原生端改用无包身份 WinUI 运行及 NSIS 当前用户安装，.NET 和 Windows App SDK 双自包含；构建和发布需完整 Visual Studio Windows App SDK/XAML 工具链。安装可选择本地可写目录，默认 `%LOCALAPPDATA%/Programs/Runvoke`，更新沿用原目录。NativeAOT 辅助程序负责旧 MSIX/Tauri 配置备份迁移、进程退出等待和按文件清单安装/卸载；配置和日志独立保存，卸载保留用户数据，冲突不得静默覆盖。应用内更新对 EXE 执行内置公钥 minisign 验签和 SHA256 校验；暂不提供受信任发布者签名。
+
+原生客户端在“设置 → 项目配置”提供诊断日志目录入口；本机轮转日志记录版本、会话、HRESULT、异常堆栈和主题/通知生命周期，并脱敏已知令牌与项目环境变量。重启可识别上次非正常退出并收集可访问的 Windows 错误报告摘要；原生 fail-fast 仍可能绕过托管异常处理，完整原生栈需系统报告或转储支持。
 
 ## 目录说明
 

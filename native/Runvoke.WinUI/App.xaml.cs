@@ -6,12 +6,21 @@ namespace Runvoke.WinUI;
 
 public partial class App : Application
 {
+    [ModuleInitializer]
+    internal static void InitializeDiagnostics() => Core.DiagnosticLog.Initialize();
+
     private Mutex? _instanceMutex;
     public Window? MainWindow { get; private set; }
 
     public App()
     {
-        InitializeComponent();
+        UnhandledException += (_, args) => Core.DiagnosticLog.Fatal("Application.UnhandledException", args.Exception);
+        try { InitializeComponent(); }
+        catch (Exception error)
+        {
+            Core.DiagnosticLog.Fatal("App.InitializeComponent", error);
+            throw;
+        }
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -23,8 +32,18 @@ public partial class App : Application
             Environment.Exit(0);
             return;
         }
-        MainWindow ??= new MainWindow();
-        MainWindow.Activate();
+        Core.DiagnosticLog.BeginSession();
+        try
+        {
+            MainWindow ??= new MainWindow();
+            MainWindow.Activate();
+            Core.DiagnosticLog.Info("MainWindow.Activated");
+        }
+        catch (Exception error)
+        {
+            Core.DiagnosticLog.Fatal("App.OnLaunched", error);
+            throw;
+        }
     }
 
     private static void ActivateExistingWindow()

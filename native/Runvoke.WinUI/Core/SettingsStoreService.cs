@@ -29,12 +29,14 @@ public sealed class SettingsStoreService
         await using var stream = File.OpenRead(SettingsPath);
         var settings = await JsonSerializer.DeserializeAsync<AppSettings>(stream, Options, cancellationToken)
             ?? new AppSettings();
+        DiagnosticLog.RegisterSecrets([settings.McpToken]);
         Normalize(settings);
         return settings;
     }
 
     public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
+        DiagnosticLog.RegisterSecrets([settings.McpToken]);
         await _saveGate.WaitAsync(cancellationToken);
         try
         {

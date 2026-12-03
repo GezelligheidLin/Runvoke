@@ -6,13 +6,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <PublishAot>true</PublishAot>
     <SelfContained>true</SelfContained>
+    <RuntimeFrameworkVersion>8.0.33</RuntimeFrameworkVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <InvariantGlobalization>true</InvariantGlobalization>
     <Version>0.0.0</Version>
     <ApplicationIcon>..\Runvoke.WinUI\Assets\Runvoke.ico</ApplicationIcon>
   </PropertyGroup>
 
-  <ItemGroup Condition="Exists('Payload')">
-    <EmbeddedResource Include="Payload\**\*" />
-  </ItemGroup>
+  <Target Name="UsePatchedNativeCompiler" BeforeTargets="ProcessFrameworkReferences">
+    <ItemGroup>
+      <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" Condition="'%(TargetFramework)' == 'net8.0'">
+        <ILCompilerPackVersion>8.0.33</ILCompilerPackVersion>
+      </KnownILCompilerPack>
+    </ItemGroup>
+  </Target>
 </Project>

@@ -9,35 +9,37 @@ public sealed class NotificationService : IDisposable
 
     public void Initialize(Runvoke.WinUI.NotificationWindow window, string position, bool reduceMotion, bool stacking = false, IntPtr ownerHandle = default)
     {
-        _window = window;
-        _window.SetOwnerHandle(ownerHandle);
-        _window.Prepare(position, reduceMotion, stacking);
+        try
+        {
+            window.SetOwnerHandle(ownerHandle);
+            window.Prepare(position, reduceMotion, stacking);
+            _window = window;
+        }
+        catch
+        {
+            try { window.Close(); }
+            catch (Exception error) { DiagnosticLog.Error("Notification.Initialize.Cleanup", error); }
+            throw;
+        }
     }
 
     public void Configure(string position, bool reduceMotion, bool stacking = false) => _window?.Configure(position, reduceMotion, stacking);
 
     public void ShowAt(DesktopNotification notification, bool reduceMotion, string? position)
     {
-        if (_window is null) return;
-        if (_window.IsReady)
-            _window.ShowNotification(notification, reduceMotion, position);
-        else
-            _ = ShowWhenReadyAsync(_window, notification, reduceMotion, position);
-    }
-
-    private static async Task ShowWhenReadyAsync(Runvoke.WinUI.NotificationWindow window, DesktopNotification notification, bool reduceMotion, string? position)
-    {
-        try
+        if (_window is null)
         {
-            await window.ReadyTask.ConfigureAwait(true);
-            window.DispatcherQueue.TryEnqueue(() => window.ShowNotification(notification, reduceMotion, position));
+            DiagnosticLog.Info("Notification.Unavailable");
+            return;
         }
-        catch (ObjectDisposedException) { }
+        try { _window.ShowNotification(notification, reduceMotion, position); }
+        catch (Exception error) { DiagnosticLog.Error("Notification.Show", error); }
     }
 
     public void Dispose()
     {
-        try { _window?.Close(); } catch { }
+        try { _window?.Close(); }
+        catch (Exception error) { DiagnosticLog.Error("Notification.Close", error); }
         _window = null;
     }
 }

@@ -47,11 +47,14 @@ public sealed partial class NotificationWindow : Window
     public NotificationWindow()
     {
         InitializeComponent();
-        SystemBackdrop = new TransparentBackdrop();
         Runvoke.WinUI.Controls.HandCursor.Attach(Root);
         Closed += (_, _) =>
         {
+            _ready = false;
+            _readySignal.TrySetCanceled();
+            _hideGeneration++;
             foreach (var card in _cards) card.StopTimer();
+            _cards.Clear();
             _hitTestHook?.Dispose();
             _hitTestHook = null;
         };
@@ -79,7 +82,7 @@ public sealed partial class NotificationWindow : Window
 
     public void SetTheme(ElementTheme theme)
     {
-        Root.RequestedTheme = theme;
+        if (Root.RequestedTheme != theme) Root.RequestedTheme = theme;
         _dark = theme == ElementTheme.Dark ||
             (theme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark);
         foreach (var card in _cards) card.ApplyPalette(_dark);
@@ -107,6 +110,7 @@ public sealed partial class NotificationWindow : Window
         HideWindow();
         _ready = true;
         _readySignal.TrySetResult(true);
+        DiagnosticLog.Info("Notification.Ready");
     }
 
     public void ShowNotification(DesktopNotification notification, bool reduceMotion, string? position = null)
@@ -135,7 +139,7 @@ public sealed partial class NotificationWindow : Window
         PlaceWindow();
         Layout(animate: true);
         ShowWithoutFocus();
-        _ = PresentAsync(card);
+        _ = DiagnosticLog.ObserveAsync(PresentAsync(card), "Notification.Present");
     }
 
     private bool IsStackActive => _stacking && _cards.Count > 1;
@@ -173,19 +177,20 @@ public sealed partial class NotificationWindow : Window
         _hovered.Remove(card.Id);
         Layout(animate: true);
         var delay = _reduceMotion ? TimeSpan.Zero : ExitDuration;
-        _ = RemoveAfterAsync(card, delay);
+        _ = DiagnosticLog.ObserveAsync(RemoveAfterAsync(card, delay), "Notification.Remove");
     }
 
     private async Task RemoveAfterAsync(NotificationCard card, TimeSpan delay)
     {
         if (delay > TimeSpan.Zero) await Task.Delay(delay);
+        if (!_ready) return;
         RemoveCard(card);
         if (_cards.Count <= 1) _expanded = false;
         if (_cards.Count == 0)
         {
             var generation = ++_hideGeneration;
             await Task.Delay(20);
-            if (generation == _hideGeneration && _cards.Count == 0) HideWindow();
+            if (_ready && generation == _hideGeneration && _cards.Count == 0) HideWindow();
             return;
         }
         Layout(animate: true);
@@ -312,6 +317,7 @@ public sealed partial class NotificationWindow : Window
         NativeWindowStyles.MakeNotificationWindow(hwnd);
         if (!_windowShown || !GetAppWindow(hwnd).IsVisible) GetAppWindow(hwnd).Show();
         _windowShown = true;
+        DiagnosticLog.Info("Notification.Show", $"position={_position}; cards={_cards.Count}; stacking={_stacking}");
         PlaceWindow();
         NativeWindowStyles.SetNoActivate(hwnd);
     }
@@ -320,6 +326,7 @@ public sealed partial class NotificationWindow : Window
     {
         var hwnd = WindowNative.GetWindowHandle(this);
         GetAppWindow(hwnd).Hide();
+        DiagnosticLog.Info("Notification.Hide");
     }
 
     private static AppWindow GetAppWindow(IntPtr hwnd) =>

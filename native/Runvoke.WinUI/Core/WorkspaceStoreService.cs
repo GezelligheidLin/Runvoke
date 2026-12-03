@@ -56,6 +56,7 @@ public sealed class WorkspaceStoreService
                 await using (var migratedStream = File.OpenRead(StorePath))
                     migrated = await JsonSerializer.DeserializeAsync<WorkspaceStore>(migratedStream, JsonOptions, cancellationToken)
                         ?? CreateDefault();
+                DiagnosticLog.RegisterSecrets((migrated.Projects ?? []).Where(project => project is not null).SelectMany(project => project.Env ?? []).Where(variable => variable is not null).Select(variable => variable.Value));
                 Normalize(migrated);
                 await SaveAsync(migrated, cancellationToken);
                 return migrated;
@@ -68,12 +69,14 @@ public sealed class WorkspaceStoreService
         await using var stream = File.OpenRead(StorePath);
         var workspace = await JsonSerializer.DeserializeAsync<WorkspaceStore>(stream, JsonOptions, cancellationToken)
             ?? CreateDefault();
+        DiagnosticLog.RegisterSecrets((workspace.Projects ?? []).Where(project => project is not null).SelectMany(project => project.Env ?? []).Where(variable => variable is not null).Select(variable => variable.Value));
         Normalize(workspace);
         return workspace;
     }
 
     public async Task SaveAsync(WorkspaceStore workspace, CancellationToken cancellationToken = default)
     {
+        DiagnosticLog.RegisterSecrets((workspace.Projects ?? []).Where(project => project is not null).SelectMany(project => project.Env ?? []).Where(variable => variable is not null).Select(variable => variable.Value));
         await _saveGate.WaitAsync(cancellationToken);
         try
         {

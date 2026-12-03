@@ -68,8 +68,12 @@
 
 `feature/winui3-csharp-rewrite` 用于 WinUI 3 + C#/.NET 8 的 Windows 原生客户端重写，入口位于 `native/Runvoke.WinUI`。现有 Tauri/Vue/Rust 客户端在原生版本完成完整功能验证前继续作为基线；原生版本必须兼容现有项目配置和 `runId` 运行实例契约，并保持隐藏窗口、完整子进程树回收、日志有界解析、敏感信息保护、MCP 回环认证和签名更新等约束。
 
+原生客户端诊断日志在本机 `Runvoke/logs/native-errors.log` 轮转保存，通过“设置 → 项目配置 → 诊断日志”打开。记录启动、主题/通知生命周期、已捕获错误及 WinUI/AppDomain/未观察任务异常，包含版本、会话、HRESULT 和堆栈；必须脱敏已知令牌及项目环境变量，禁止记录配置全文或请求体。原生 fail-fast 不保证进入托管处理器，重启后应标记上次非正常退出并收集可访问的 WER 摘要，不得声称普通异常处理能阻止所有崩溃。
+
 原生日志刷新须保留正在阅读的行和滚动位置。修改日志时运行 `dotnet run --project native/tests/TerminalLogs/TerminalLogs.csproj`，并在 WinUI 验证进度重绘、滚动跟随和历史淘汰后的阅读位置。
 
 原生预览使用 `native-v<版本>` 标签触发 `.github/workflows/release-native.yml`，发布独立的 `latest-native.json` 与 `latest-native-prerelease.json`；不得覆盖 Tauri 的 `latest.json` 或 `latest-prerelease.json`。
 
-Tauri 迁移使用 `migration-v<版本>` 标签触发同一工作流，迁移安装包使用 Tauri minisign 签名并写入 `latest-prerelease.json`，自动卸载 Tauri、迁移项目配置并安装原生 MSIX；不得覆盖稳定 `latest.json`。
+Tauri 迁移使用 `migration-v<版本>` 标签触发同一工作流，迁移安装包使用 Tauri minisign 签名并写入 `latest-prerelease.json`，自动卸载 Tauri、迁移项目配置并安装原生 NSIS 版本；不得覆盖稳定 `latest.json`。
+
+原生分发使用 NSIS 当前用户安装器，可选择有写入权限的本地目录，默认 `%LOCALAPPDATA%/Programs/Runvoke`。WinUI 使用 `WindowsPackageType=None`，.NET 与 Windows App SDK 双自包含；构建使用完整 Visual Studio MSBuild 发布目录。安装界面与 NativeAOT 安装辅助程序分离，配置和日志固定在用户数据目录，卸载默认保留。旧 MSIX/Tauri 配置须先备份和校验，冲突不得静默覆盖，旧版清理失败不得报告安装成功。升级沿用原目录并等待旧进程退出，禁止强杀；安装文件以清单管理并通过暂存目录和备份恢复，卸载不得递归删除未知文件。更新 EXE 必须验证内置公钥的 minisign 签名和 SHA256，暂不提供受信任发布者签名，不安装自签名根证书。

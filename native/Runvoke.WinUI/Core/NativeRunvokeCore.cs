@@ -62,6 +62,7 @@ public sealed class NativeRunvokeCore : IRunvokeCore
     public async Task SaveProjectAsync(ProjectConfig project, CancellationToken cancellationToken = default)
     {
         var workspace = _workspace ?? await _store.LoadAsync(cancellationToken);
+        DiagnosticLog.RegisterSecrets((project.Env ?? []).Where(variable => variable is not null).Select(variable => variable.Value));
         if (string.IsNullOrWhiteSpace(project.Id)) project.Id = Guid.NewGuid().ToString("N");
         if (string.IsNullOrWhiteSpace(project.Name)) throw new InvalidOperationException("项目名称不能为空。");
         if (string.IsNullOrWhiteSpace(project.Directory) || !Path.IsPathRooted(project.Directory))

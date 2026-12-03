@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Security.Cryptography;
-using System.IO.Compression;
 using System.Diagnostics;
 
 namespace Runvoke.WinUI.Core;
@@ -14,7 +13,29 @@ public sealed class UpdateService
     private const string StableEndpoint = "https://runvoke-updates.oss-cn-shanghai.aliyuncs.com/runvoke/latest-native.json";
     private const string PreviewEndpoint = "https://runvoke-updates.oss-cn-shanghai.aliyuncs.com/runvoke/latest-native-prerelease.json";
     private const string AllowedDownloadHost = "runvoke-updates.oss-cn-shanghai.aliyuncs.com";
-    private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(15) };
+    internal const long MaximumPackageBytes = 256L * 1024 * 1024;
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(10);
+    private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
+        { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly HttpClient _client;
+    private readonly string _publicKey;
+    private readonly string _temporaryRoot;
+    private readonly long _maximumBytes;
+    private readonly TimeSpan _downloadTimeout;
+    private readonly ConcurrentDictionary<string, string> _prepared = new(StringComparer.OrdinalIgnoreCase);
+
+    public UpdateService() : this(Client, MinisignVerifier.UpdaterPublicKey,
+        Path.Combine(Path.GetTempPath(), "Runvoke", "updates"), MaximumPackageBytes, DownloadTimeout) { }
+
+    // Tests inject transport, independent keys and small limits without changing production trust policy.
+    internal UpdateService(HttpClient client, string publicKey, string temporaryRoot, long maximumBytes, TimeSpan downloadTimeout)
+    {
+        _client = client;
+        _publicKey = publicKey;
+        _temporaryRoot = temporaryRoot;
+        _maximumBytes = maximumBytes;
+        _downloadTimeout = downloadTimeout;
+    }
 
     public async Task<UpdateInfo?> CheckAsync(bool preview, CancellationToken cancellationToken = default)
     {
@@ -26,23 +47,25 @@ public sealed class UpdateService
         return CompareVersions(prerelease.Version, stable.Version) > 0 ? prerelease : stable;
     }
 
-    private static async Task<UpdateInfo?> CheckEndpointAsync(string endpoint, bool preview, CancellationToken cancellationToken)
+    private async Task<UpdateInfo?> CheckEndpointAsync(string endpoint, bool preview, CancellationToken cancellationToken)
     {
-        using var response = await Client.GetAsync(endpoint, cancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        cancellationToken = deadline.Token;
+        using var response = await GetResponseAsync(new Uri(endpoint), false, cancellationToken);
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent) return null;
         response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        var manifest = await ReadBoundedAsync(response.Content, 1024 * 1024, cancellationToken);
+        using var document = JsonDocument.Parse(manifest);
         var root = document.RootElement;
         var version = root.TryGetProperty("version", out var versionValue) ? versionValue.GetString() : null;
         if (string.IsNullOrWhiteSpace(version)) throw new InvalidOperationException("更新清单缺少版本号。");
         var notes = root.TryGetProperty("notes", out var notesValue) ? notesValue.GetString() ?? string.Empty : string.Empty;
         var platform = ReadPlatform(root);
         var url = platform.Url;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var download) ||
-            download.Scheme != Uri.UriSchemeHttps ||
-            !string.Equals(download.Host, AllowedDownloadHost, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("更新包地址不是受支持的 HTTPS 地址。");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var download))
+            throw new InvalidOperationException("更新包地址无效。");
+        ValidateUri(download, true);
         var sha256 = root.TryGetProperty("sha256", out var hashValue) ? hashValue.GetString() : platform.Sha256;
         var signature = root.TryGetProperty("signature", out var signatureValue)
             ? signatureValue.GetString()
@@ -117,130 +140,145 @@ public sealed class UpdateService
 
     public async Task<string> DownloadAndPrepareAsync(UpdateInfo update, IProgress<UpdateDownloadProgress>? progress, CancellationToken cancellationToken = default)
     {
-        if (update.DownloadUri.Scheme != Uri.UriSchemeHttps ||
-            !string.Equals(update.DownloadUri.Host, AllowedDownloadHost, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("更新包地址不是受支持的 HTTPS 地址。");
+        ValidateUri(update.DownloadUri, true);
         if (string.IsNullOrWhiteSpace(update.Sha256))
-            throw new InvalidOperationException("更新清单缺少签名校验摘要，已阻止安装。");
-        if (string.IsNullOrWhiteSpace(update.Signature))
-            throw new InvalidOperationException("更新清单缺少安装包签名，已阻止安装。");
-        var signatureUri = new Uri(update.DownloadUri.AbsoluteUri + ".sig");
-        var publishedSignature = (await Client.GetStringAsync(signatureUri, cancellationToken)).Trim();
-        if (!string.Equals(publishedSignature, update.Signature.Trim(), StringComparison.Ordinal))
-            throw new InvalidOperationException("更新包签名与更新清单不一致，已阻止安装。");
-        var extension = Path.GetExtension(update.DownloadUri.AbsolutePath);
-        if (string.IsNullOrWhiteSpace(extension) || extension.Length > 8) extension = ".msixbundle";
-        var directory = Path.Combine(Path.GetTempPath(), "Runvoke", "updates");
-        Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, $"Runvoke-{update.Version}{extension}");
-        await using (var source = await Client.GetStreamAsync(update.DownloadUri, cancellationToken))
-        await using (var target = File.Create(path))
-        {
-            var buffer = new byte[64 * 1024];
-            long received = 0;
-            long? total = source.CanSeek ? source.Length : (long?)null;
-            while (true)
-            {
-                var count = await source.ReadAsync(buffer.AsMemory(), cancellationToken);
-                if (count == 0) break;
-                await target.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
-                received += count;
-                progress?.Report(new UpdateDownloadProgress(received, total));
-            }
-        }
-        await using var file = File.OpenRead(path);
-        var hash = Convert.ToHexString(await SHA256.HashDataAsync(file, cancellationToken));
+            throw new InvalidOperationException("更新清单缺少 SHA-256 摘要，已阻止安装。");
+        if (string.IsNullOrWhiteSpace(update.Signature) || update.Signature.Length > MinisignVerifier.MaxEncodedTextLength)
+            throw new InvalidOperationException("更新清单缺少有效安装包签名，已阻止安装。");
         var expectedHash = update.Sha256.Trim();
         if (expectedHash.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) expectedHash = expectedHash[7..].Trim();
-        if (!string.Equals(hash, expectedHash, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("更新包校验失败，已阻止安装。");
-        if (string.Equals(extension, ".msix", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(extension, ".msixbundle", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(extension, ".appx", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(extension, ".appxbundle", StringComparison.OrdinalIgnoreCase))
+        if (expectedHash.Length != 64 || expectedHash.Any(value => !Uri.IsHexDigit(value)))
+            throw new InvalidOperationException("更新清单 SHA-256 摘要格式无效。");
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_downloadTimeout);
+        var token = deadline.Token;
+        Directory.CreateDirectory(_temporaryRoot);
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetFullPath(_temporaryRoot),
+            "download-" + Guid.NewGuid().ToString("N"))).FullName;
+        var path = Path.Combine(directory, "Runvoke-update.exe");
+        try
         {
-            try
+            using var response = await GetResponseAsync(update.DownloadUri, true, token);
+            response.EnsureSuccessStatusCode();
+            var total = response.Content.Headers.ContentLength;
+            if (total is > 0 && total > _maximumBytes) throw new InvalidDataException("更新包超过允许大小。");
+            await using (var source = await response.Content.ReadAsStreamAsync(token))
+            await using (var target = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                using var archive = ZipFile.OpenRead(path);
-                if (!archive.Entries.Any(entry => string.Equals(entry.FullName, "AppxSignature.p7x", StringComparison.OrdinalIgnoreCase)))
-                    throw new InvalidOperationException("更新包缺少 Windows AppX 签名，已阻止安装。");
+                var buffer = new byte[64 * 1024];
+                long received = 0;
+                using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                while (true)
+                {
+                    var count = await source.ReadAsync(buffer.AsMemory(), token);
+                    if (count == 0) break;
+                    if (count > _maximumBytes - received) throw new InvalidDataException("更新包超过允许大小。");
+                    received += count;
+                    await target.WriteAsync(buffer.AsMemory(0, count), token);
+                    sha256.AppendData(buffer, 0, count);
+                    progress?.Report(new UpdateDownloadProgress(received, total));
+                }
+                if (received == 0 || (total.HasValue && total.Value != received))
+                    throw new InvalidDataException("更新包下载不完整。");
+                var hash = sha256.GetHashAndReset();
+                if (!CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(expectedHash)))
+                    throw new CryptographicException("更新包 SHA-256 校验失败，已阻止安装。");
+                await target.FlushAsync(token);
+                target.Position = 0;
+                await MinisignVerifier.VerifyAsync(target, update.Signature, _publicKey, _maximumBytes, token);
+                token.ThrowIfCancellationRequested();
+                _prepared[path] = Convert.ToHexString(hash);
             }
-            catch (InvalidDataException error)
-            {
-                throw new InvalidOperationException("更新包格式无效或缺少 Windows AppX 签名，已阻止安装。", error);
-            }
+            return path;
         }
-        return path;
+        catch
+        {
+            _prepared.TryRemove(path, out _);
+            try { Directory.Delete(directory, true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            throw;
+        }
     }
 
     public void LaunchInstaller(string packagePath)
     {
-        if (!File.Exists(packagePath)) throw new FileNotFoundException("更新包不存在。", packagePath);
-        var extension = Path.GetExtension(packagePath);
-        if (string.Equals(extension, ".msix", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(extension, ".msixbundle", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(extension, ".appx", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(extension, ".appxbundle", StringComparison.OrdinalIgnoreCase))
-        {
-            InstallPackage(packagePath);
-            return;
-        }
-        Process.Start(new ProcessStartInfo
-        {
-            FileName = packagePath,
-            UseShellExecute = true,
-            Verb = "open",
-        });
+        var path = Path.GetFullPath(packagePath);
+        if (!_prepared.TryGetValue(path, out var expectedHash))
+            throw new InvalidOperationException("更新包尚未通过下载与签名校验。");
+        // Keep a read lock through CreateProcess so the verified file cannot be changed/replaced at launch.
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(file), Convert.FromHexString(expectedHash)))
+            throw new CryptographicException("更新包在校验后发生变化，已阻止安装。");
+        using var process = Process.Start(CreateInstallerStartInfo(path))
+            ?? throw new InvalidOperationException("无法启动更新安装器。");
+        _prepared.TryRemove(path, out _);
     }
 
-    private static void InstallPackage(string packagePath)
+    internal static ProcessStartInfo CreateInstallerStartInfo(string packagePath)
     {
-        const string script = """
-            $ErrorActionPreference = 'Stop'
-            try {
-                Add-AppxPackage -Path $env:RUNVOKE_UPDATE_PACKAGE -ForceApplicationShutdown
-                if ($env:RUNVOKE_UPDATE_FAMILY) {
-                    Start-Process ('shell:AppsFolder\' + $env:RUNVOKE_UPDATE_FAMILY + '!App')
+        if (!Path.IsPathFullyQualified(packagePath) ||
+            !string.Equals(Path.GetExtension(packagePath), ".exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("更新安装器必须是绝对路径的 EXE 文件。");
+        // NSIS contract: /UPDATE skips the wizard and inherits HKCU\\Software\\Runvoke\\Native InstallDir.
+        // Its helper must wait for this process handle to signal exit; it must never kill the process.
+        var start = new ProcessStartInfo { FileName = packagePath, UseShellExecute = false };
+        start.ArgumentList.Add("/UPDATE");
+        start.ArgumentList.Add($"/WAITPID={Environment.ProcessId}");
+        return start;
+    }
+
+    private static void ValidateUri(Uri uri, bool executable)
+    {
+        if (!uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort ||
+            !string.Equals(uri.Host, AllowedDownloadHost, StringComparison.OrdinalIgnoreCase) ||
+            uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
+            (executable && !uri.AbsolutePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("更新包地址必须是受支持 OSS 主机上的 HTTPS EXE 地址。");
+    }
+
+    private async Task<HttpResponseMessage> GetResponseAsync(Uri uri, bool executable, CancellationToken token)
+    {
+        for (var redirects = 0; ; redirects++)
+        {
+            ValidateUri(uri, executable);
+            var response = await _client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
+            try
+            {
+                // Also fail closed if a supplied handler unexpectedly followed a redirect.
+                if (response.RequestMessage?.RequestUri is { } actual) ValidateUri(actual, executable);
+                if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308)
+                {
+                    if (redirects >= 5 || response.Headers.Location is not { } location)
+                        throw new HttpRequestException("更新下载重定向无效或次数过多。");
+                    var next = new Uri(uri, location);
+                    ValidateUri(next, executable);
+                    uri = next;
+                    response.Dispose();
+                    continue;
                 }
-            } catch {
-                $directory = Join-Path $env:TEMP 'Runvoke'
-                New-Item -ItemType Directory -Path $directory -Force | Out-Null
-                $_ | Out-String | Set-Content (Join-Path $directory 'update-install-error.log')
-                try {
-                    Add-Type -AssemblyName PresentationFramework
-                    [System.Windows.MessageBox]::Show("更新安装失败，请手动安装下载的更新包。`n`n" + $_.Exception.Message, 'Runvoke 更新') | Out-Null
-                } catch { }
+                if ((int)response.StatusCode is >= 300 and < 400)
+                    throw new HttpRequestException("不支持的更新下载重定向。");
+                return response;
             }
-            """;
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-        var start = new ProcessStartInfo
-        {
-            FileName = "powershell.exe",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-        };
-        start.ArgumentList.Add("-NoProfile");
-        start.ArgumentList.Add("-NonInteractive");
-        start.ArgumentList.Add("-ExecutionPolicy");
-        start.ArgumentList.Add("Bypass");
-        start.ArgumentList.Add("-EncodedCommand");
-        start.ArgumentList.Add(encoded);
-        start.Environment["RUNVOKE_UPDATE_PACKAGE"] = packagePath;
-        var family = CurrentPackageFamilyName();
-        if (!string.IsNullOrWhiteSpace(family)) start.Environment["RUNVOKE_UPDATE_FAMILY"] = family;
-        Process.Start(start);
+            catch { response.Dispose(); throw; }
+        }
     }
 
-    private static string? CurrentPackageFamilyName()
+    private static async Task<byte[]> ReadBoundedAsync(HttpContent content, int limit, CancellationToken token)
     {
-        try
+        if (content.Headers.ContentLength > limit) throw new InvalidDataException("更新清单超过允许大小。");
+        await using var source = await content.ReadAsStreamAsync(token);
+        using var target = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        while (true)
         {
-            return Windows.ApplicationModel.Package.Current.Id.FamilyName;
-        }
-        catch
-        {
-            return null;
+            var count = await source.ReadAsync(buffer.AsMemory(), token);
+            if (count == 0) return target.ToArray();
+            if (count > limit - target.Length) throw new InvalidDataException("更新清单超过允许大小。");
+            target.Write(buffer, 0, count);
         }
     }
 

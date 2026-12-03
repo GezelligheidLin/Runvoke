@@ -853,7 +853,7 @@
                           <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
                             <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="2" />
                           </Border>
-                          <TextBlock Text="左上" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                          <TextBlock Text="左上" FontSize="9" HorizontalAlignment="Center" />
                         </StackPanel>
                       </RadioButton>
                       <RadioButton x:Name="NotifTopCenterRadio" Grid.Column="1" Tag="top-center" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="顶部居中" >
@@ -861,7 +861,7 @@
                           <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
                             <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="2" />
                           </Border>
-                          <TextBlock Text="顶部" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                          <TextBlock Text="顶部" FontSize="9" HorizontalAlignment="Center" />
                         </StackPanel>
                       </RadioButton>
                       <RadioButton x:Name="NotifTopRightRadio" Grid.Column="2" Tag="top-right" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="右上角" >
@@ -869,7 +869,7 @@
                           <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
                             <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" />
                           </Border>
-                          <TextBlock Text="右上" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                          <TextBlock Text="右上" FontSize="9" HorizontalAlignment="Center" />
                         </StackPanel>
                       </RadioButton>
                       <RadioButton x:Name="NotifBottomLeftRadio" Grid.Row="1" Tag="bottom-left" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="左下角" >
@@ -877,7 +877,7 @@
                           <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
                             <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="2" />
                           </Border>
-                          <TextBlock Text="左下" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                          <TextBlock Text="左下" FontSize="9" HorizontalAlignment="Center" />
                         </StackPanel>
                       </RadioButton>
                       <RadioButton x:Name="NotifBottomCenterRadio" Grid.Row="1" Grid.Column="1" Tag="bottom-center" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="底部居中" >
@@ -885,7 +885,7 @@
                           <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
                             <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="2" />
                           </Border>
-                          <TextBlock Text="底部" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                          <TextBlock Text="底部" FontSize="9" HorizontalAlignment="Center" />
                         </StackPanel>
                       </RadioButton>
                       <RadioButton x:Name="NotifBottomRightRadio" Grid.Row="1" Grid.Column="2" Tag="bottom-right" GroupName="RunvokeNotifPos" Checked="NotificationPositionRadio_Checked" Style="{StaticResource RunvokePositionOptionStyle}" AutomationProperties.Name="右下角" >
@@ -893,7 +893,7 @@
                           <Border Width="28" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource RunvokeLineStrongBrush}" Background="{ThemeResource RunvokeCanvasBrush}">
                             <Rectangle Width="8" Height="4" RadiusX="1" RadiusY="1" Fill="{ThemeResource RunvokeAccentBrush}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="2" />
                           </Border>
-                          <TextBlock Text="右下" FontSize="9" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+                          <TextBlock Text="右下" FontSize="9" HorizontalAlignment="Center" />
                         </StackPanel>
                       </RadioButton>
                       </Grid>
@@ -944,6 +944,14 @@
               </StackPanel>
 
               <StackPanel x:Name="ProjectSettingsPanel" Visibility="Collapsed">
+                <Grid Style="{StaticResource RunvokeSettingRowStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="诊断日志" Style="{StaticResource RunvokeSettingTitleStyle}" />
+                    <TextBlock Text="查看应用错误、异常堆栈与主题切换记录。日志在本机轮转保存，分享前请检查内容。" Style="{StaticResource RunvokeSettingNoteStyle}" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Content="打开日志目录" Style="{StaticResource RunvokeOutlineButtonStyle}" FontSize="10" VerticalAlignment="Center" Click="OpenDiagnosticDirectoryButton_Click" />
+                </Grid>
                 <Grid Style="{StaticResource RunvokeSettingRowStyle}">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                   <StackPanel VerticalAlignment="Center">

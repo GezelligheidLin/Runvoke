@@ -1,0 +1,266 @@
+using Org.BouncyCastle.Crypto.Digests;
+using Org.BouncyCastle.Math.EC.Rfc8032;
+using Runvoke.WinUI.Core;
+
+internal static class Program
+{
+    private const string Host = "https://runvoke-updates.oss-cn-shanghai.aliyuncs.com";
+    private static int _passed;
+    private static readonly byte[] Payload = Encoding.UTF8.GetBytes("MZ independent updater fixture\0中文\n");
+    private static readonly byte[] Seed = RandomNumberGenerator.GetBytes(32);
+    private static readonly byte[] KeyId = RandomNumberGenerator.GetBytes(8);
+    private static readonly byte[] Public = new byte[32];
+    private static string PublicKey = "";
+    private static string Signature = "";
+    private static string Temp = "";
+
+    public static async Task Main(string[] args)
+    {
+        if (args.Length == 3 && args[0] == "--verify")
+        {
+            await using var file = File.OpenRead(args[1]);
+            await MinisignVerifier.VerifyAsync(file, (await File.ReadAllTextAsync(args[2])).Trim(),
+                MinisignVerifier.UpdaterPublicKey, 256L * 1024 * 1024);
+            Console.WriteLine("PASS: release installer signature");
+            return;
+        }
+        if (args.Length != 0) throw new ArgumentException("Unsupported verification arguments.");
+        Temp = Directory.CreateTempSubdirectory("runvoke-update-tests-").FullName;
+        try
+        {
+            Ed25519.GeneratePublicKey(Seed, 0, Public, 0);
+            PublicKey = Encode("untrusted comment: independent temporary test key\n" +
+                Convert.ToBase64String(new byte[] { 69, 100 }.Concat(KeyId).Concat(Public).ToArray()) + "\n");
+            Signature = Sign(Payload, true);
+            await CryptoTests();
+            await DownloadTests();
+            await CliTests();
+            Console.WriteLine($"PASS: {_passed} update checks");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(Seed);
+            Directory.Delete(Temp, true);
+        }
+    }
+
+    private static async Task CryptoTests()
+    {
+        await Verify(Payload, Signature, PublicKey); Pass("ED Blake2b-512 valid signature");
+        await Verify(Payload, Sign(Payload, false), PublicKey); Pass("Ed original-message valid signature");
+        await Verify(Array.Empty<byte>(), Sign(Array.Empty<byte>(), true), PublicKey); Pass("empty-message signature");
+        var multipleBlocks = RandomNumberGenerator.GetBytes(150000);
+        await Verify(multipleBlocks, Sign(multipleBlocks, true), PublicKey); Pass("multi-block Blake2b signature");
+        await Verify(multipleBlocks, Sign(multipleBlocks, false), PublicKey); Pass("multi-block original-message signature");
+        await Verify(Payload, MutateText(Signature, s => s.Replace("\n", "\r\n")), PublicKey); Pass("CRLF Tauri envelope");
+        var damaged = (byte[])Payload.Clone(); damaged[0] ^= 1;
+        await Reject(() => Verify(damaged, Signature, PublicKey), "tampered file");
+        await Reject(() => Verify(Payload, MutatePacket(Signature, 1, 10), PublicKey), "tampered file signature");
+        await Reject(() => Verify(Payload, MutatePacket(Signature, 3, 0), PublicKey), "tampered global signature");
+        await Reject(() => Verify(Payload, MutateText(Signature, s => s.Replace("fixture.exe", "another.exe")), PublicKey), "tampered trusted comment");
+        await Reject(() => Verify(Payload, MutatePacket(Signature, 1, 2), PublicKey), "wrong key ID");
+        await Reject(() => Verify(Payload, Signature, MutatePacket(PublicKey, 1, 10)), "wrong public key");
+        await Reject(() => Verify(Payload, Signature, MinisignVerifier.UpdaterPublicKey), "production key rejects independent key");
+        foreach (var bad in new[] { "", "%%%", Encoding.UTF8.GetString(Convert.FromBase64String(Signature)),
+            Encode("one\ntwo\nthree\nfour\n"), MutateText(Signature, s => s + "junk\n"),
+            MutateText(Signature, s => s.Replace("trusted comment: timestamp", "trusted comment:timestamp")),
+            MutatePacket(Signature, 1, 0), Encode("\ud800"), new string('A', 20000) })
+            await Reject(() => Verify(Payload, bad, PublicKey), "invalid signature format");
+        await Reject(() => Verify(Payload, Signature, MutatePacket(PublicKey, 1, 1)), "invalid public-key algorithm");
+        await Reject(() => Verify(Payload, Signature, Encode("untrusted comment: key\nAA==\n")), "invalid public-key length");
+        await Reject(() => MinisignVerifier.VerifyAsync(new MemoryStream(Payload), Signature, PublicKey, 1), "bounded verification");
+        var root = RepositoryRoot();
+        using var config = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(root, "src-tauri", "tauri.conf.json")));
+        Check(config.RootElement.GetProperty("plugins").GetProperty("updater").GetProperty("pubkey").GetString() ==
+            MinisignVerifier.UpdaterPublicKey, "pinned key exactly matches tauri.conf.json");
+        // Independent known-answer vectors from minisign-verify 0.2.5, not generated by this test signer.
+        var vectorKey = Encode("untrusted comment: vector\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n");
+        await Verify(Encoding.ASCII.GetBytes("test"), Encode("untrusted comment: signature from minisign secret key\n" +
+            "RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\n" +
+            "trusted comment: timestamp:1556193335\tfile:test\n" +
+            "y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg=="), vectorKey);
+        Pass("upstream minisign ED known-answer vector");
+        await Verify(Encoding.ASCII.GetBytes("test"), Encode("untrusted comment: signature from minisign secret key\n" +
+            "RWQf6LRCGA9i59SLOFxz6NxvASXDJeRtuZykwQepbDEGt87ig1BNpWaVWuNrm73YiIiJbq71Wi+dP9eKL8OC351vwIasSSbXxwA=\n" +
+            "trusted comment: timestamp:1555779966\tfile:test\n" +
+            "QtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfNQUaOAA=="), vectorKey);
+        Pass("upstream minisign Ed known-answer vector");
+    }
+
+    private static async Task DownloadTests()
+    {
+        var update = new UpdateInfo("999.0.0-../../ignored", "", new Uri(Host + "/fixture.exe"), false,
+            Convert.ToHexString(SHA256.HashData(Payload)), Signature);
+        UpdateService Service(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond,
+            long limit = 1024, TimeSpan? timeout = null) => new(new HttpClient(new Handler(respond)), PublicKey,
+                Path.Combine(Temp, "downloads"), limit, timeout ?? TimeSpan.FromSeconds(5));
+        var valid = Service((_, _) => Task.FromResult(Response(Payload)));
+        var progress = new ProgressSink();
+        var path = await valid.DownloadAndPrepareAsync(update, progress);
+        Check(File.Exists(path) && (await File.ReadAllBytesAsync(path)).SequenceEqual(Payload), "verified EXE returned");
+        Check(progress.Last == new UpdateDownloadProgress(Payload.Length, Payload.Length), "Content-Length progress");
+        var second = await valid.DownloadAndPrepareAsync(update);
+        Check(Path.GetDirectoryName(path) != Path.GetDirectoryName(second), "random isolated download directories");
+        Check(File.Exists(await valid.DownloadAndPrepareAsync(update with { Sha256 = "sha256:" + update.Sha256!.ToLowerInvariant() })),
+            "prefixed lowercase SHA-256 supported");
+        var chunkProgress = new ProgressSink();
+        Check(File.Exists(await Service((_, _) => Task.FromResult(Response(Payload, false))).DownloadAndPrepareAsync(update, chunkProgress)) &&
+            chunkProgress.Last == new UpdateDownloadProgress(Payload.Length, null), "chunked successful download and unknown-length progress");
+        var start = UpdateService.CreateInstallerStartInfo(path);
+        Check(!start.UseShellExecute && start.FileName == path && start.ArgumentList.SequenceEqual(new[] {
+            "/UPDATE", $"/WAITPID={Environment.ProcessId}" }), "direct EXE NSIS argument contract");
+        await Reject(() => Task.Run(() => valid.LaunchInstaller(Path.Combine(Temp, "unverified.exe"))), "unverified launch");
+        await File.WriteAllTextAsync(path, "changed after verification");
+        await Reject(() => Task.Run(() => valid.LaunchInstaller(path)), "changed prepared EXE launch");
+        await Reject(() => Task.Run(() => UpdateService.CreateInstallerStartInfo(Path.Combine(Temp, "bad.msix"))), "MSIX launch rejected");
+
+        foreach (var url in new[] { "http://runvoke-updates.oss-cn-shanghai.aliyuncs.com/a.exe", "https://evil.example/a.exe",
+            Host + "/a.msix", Host + "/a.exe.zip", Host + "/a%252eexe", Host + "/a.exe#x",
+            "https://user@runvoke-updates.oss-cn-shanghai.aliyuncs.com/a.exe", "https://runvoke-updates.oss-cn-shanghai.aliyuncs.com:444/a.exe" })
+            await Reject(() => valid.DownloadAndPrepareAsync(update with { DownloadUri = new Uri(url) }), "URL restriction");
+        await RejectDownload(valid, update with { Sha256 = new string('0', 64) }, "SHA-256 mismatch cleanup");
+        await RejectDownload(valid, update with { Signature = MutatePacket(Signature, 3, 0) }, "signature mismatch cleanup");
+        var tampered = (byte[])Payload.Clone(); tampered[0] ^= 1;
+        var untrustedHash = update with { Sha256 = Convert.ToHexString(SHA256.HashData(tampered)) };
+        await RejectDownload(Service((_, _) => Task.FromResult(Response(tampered))), untrustedHash,
+            "tampered EXE plus attacker-updated hash rejected");
+        foreach (var badHash in new[] { "", "abc", new string('z', 64) })
+            await Reject(() => valid.DownloadAndPrepareAsync(update with { Sha256 = badHash }), "missing/malformed SHA-256");
+        await Reject(() => valid.DownloadAndPrepareAsync(update with { Signature = null }), "missing signature");
+        await RejectDownload(Service((_, _) => Task.FromResult(Response(Payload)), 8), update, "declared oversized content");
+        await RejectDownload(Service((_, _) => Task.FromResult(Response(Payload, false)), 8), update, "chunked oversized content");
+        await RejectDownload(Service((_, _) => Task.FromResult(Response(Array.Empty<byte>()))), update, "empty content");
+        await RejectDownload(Service((_, _) => { var r = Response(Payload); r.Content.Headers.ContentLength = 999; return Task.FromResult(r); }),
+            update, "truncated content");
+        foreach (var location in new[] { "https://evil.example/a.exe", "http://runvoke-updates.oss-cn-shanghai.aliyuncs.com/a.exe", Host + "/a.msix" })
+        {
+            var requests = 0;
+            await RejectDownload(Service((_, _) => { requests++; return Task.FromResult(Redirect(location)); }), update, "unsafe redirect");
+            Check(requests == 1, "unsafe redirect never requested");
+        }
+        var redirects = 0;
+        var redirected = Service((_, _) => Task.FromResult(++redirects == 1 ? Redirect("/final.exe") : Response(Payload)));
+        Check(File.Exists(await redirected.DownloadAndPrepareAsync(update)) && redirects == 2, "same-host HTTPS EXE redirect");
+        await RejectDownload(Service((_, _) => Task.FromResult(Redirect("/loop.exe"))), update, "redirect loop bounded");
+        await RejectDownload(Service((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))), update, "HTTP error cleanup");
+        await RejectDownload(Service(async (_, token) => { await Task.Delay(Timeout.Infinite, token); return Response(Payload); },
+            timeout: TimeSpan.FromMilliseconds(50)), update, "header timeout");
+        await RejectDownload(Service((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+            Content = new StreamContent(new SlowStream()) }), timeout: TimeSpan.FromMilliseconds(50)), update, "body timeout");
+        using var canceled = new CancellationTokenSource(); canceled.Cancel();
+        await Reject(() => valid.DownloadAndPrepareAsync(update, canceled.Token), "caller cancellation");
+        var manifest = JsonSerializer.SerializeToUtf8Bytes(new { version = "999.0.0", url = Host + "/a.exe", sha256 = update.Sha256, signature = Signature });
+        var endpoints = new List<string>();
+        var checks = Service((request, _) => { endpoints.Add(request.RequestUri!.AbsolutePath); return Task.FromResult(Response(manifest)); });
+        Check(await checks.CheckAsync(false) is not null && endpoints.Count == 1 && endpoints[0].EndsWith("latest-native.json"), "stable-only check");
+        endpoints.Clear(); await checks.CheckAsync(true);
+        Check(endpoints.Count == 2 && endpoints[1].EndsWith("latest-native-prerelease.json"), "preview endpoint opt-in");
+        await Reject(() => Service((_, _) => Task.FromResult(Response(new byte[1024 * 1024 + 1], false))).CheckAsync(false), "manifest body bound");
+        var platformManifest = JsonSerializer.SerializeToUtf8Bytes(new { version = "999.0.0", platforms = new Dictionary<string, object> {
+            ["windows-x86_64"] = new { url = Host + "/platform.exe", sha256 = update.Sha256, signature = Signature } } });
+        var platformUpdate = await Service((_, _) => Task.FromResult(Response(platformManifest))).CheckAsync(false);
+        Check(platformUpdate is { Signature: not null, Sha256: not null } && platformUpdate.DownloadUri.AbsolutePath == "/platform.exe",
+            "existing platform manifest EXE fallback fields");
+        await Reject(() => Service((_, _) => Task.FromResult(Redirect("https://evil.example/manifest.json"))).CheckAsync(false),
+            "manifest cross-host redirect rejected");
+    }
+
+    private static async Task CliTests()
+    {
+        var cli = Path.Combine(RepositoryRoot(), "node_modules", "@tauri-apps", "cli", "tauri.js");
+        if (!File.Exists(cli)) throw new InvalidOperationException("Tauri CLI unavailable; compatibility test requires pnpm install.");
+        var directory = Directory.CreateDirectory(Path.Combine(Temp, "tauri-cli")).FullName;
+        var keyPath = Path.Combine(directory, "independent.key");
+        var payloadPath = Path.Combine(directory, "fixture.exe");
+        await File.WriteAllBytesAsync(payloadPath, Payload);
+        // Explicit fresh key paths/password; never discover or read user signing keys. Suppress CLI key output.
+        await RunCli(cli, "signer", "generate", "--ci", "--password", "isolated-test-only", "--write-keys", keyPath);
+        await RunCli(cli, "signer", "sign", "--private-key-path", keyPath, "--password", "isolated-test-only", payloadPath);
+        var key = (await File.ReadAllTextAsync(keyPath + ".pub")).Trim();
+        var sig = (await File.ReadAllTextAsync(payloadPath + ".sig")).Trim();
+        await Verify(Payload, sig, key); Pass("actual Tauri CLI-generated key and .sig compatibility");
+        await Reject(() => Verify(Payload.Append((byte)1).ToArray(), sig, key), "Tauri CLI tampered payload");
+        await Reject(() => Verify(Payload, MutateText(sig, s => s.Replace("fixture.exe", "changed.exe")), key), "Tauri CLI tampered trusted comment");
+    }
+
+    private static async Task RunCli(string cli, params string[] args)
+    {
+        var start = new ProcessStartInfo("node") { UseShellExecute = false, RedirectStandardOutput = true,
+            RedirectStandardError = true, RedirectStandardInput = true, CreateNoWindow = true };
+        start.ArgumentList.Add(cli);
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("TAURI_SIGNING_", StringComparison.OrdinalIgnoreCase)).ToArray())
+            start.Environment.Remove(name);
+        using var process = Process.Start(start)!;
+        process.StandardInput.Close();
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        try { await process.WaitForExitAsync(deadline.Token); }
+        catch { process.Kill(entireProcessTree: true); throw; } // Only the isolated test CLI, never the application updater.
+        await Task.WhenAll(output, error);
+        if (process.ExitCode != 0) throw new InvalidOperationException($"Isolated Tauri CLI failed: exit {process.ExitCode}; output suppressed to protect test key.");
+    }
+
+    private static async Task RejectDownload(UpdateService service, UpdateInfo update, string name)
+    {
+        var root = Path.Combine(Temp, "downloads");
+        var before = Directory.Exists(root) ? Directory.GetDirectories(root).Order().ToArray() : Array.Empty<string>();
+        await Reject(() => service.DownloadAndPrepareAsync(update), name);
+        var after = Directory.Exists(root) ? Directory.GetDirectories(root).Order().ToArray() : Array.Empty<string>();
+        Check(before.SequenceEqual(after), name + " leaves no partial directory");
+    }
+    private static Task Verify(byte[] bytes, string sig, string key) =>
+        MinisignVerifier.VerifyAsync(new MemoryStream(bytes), sig, key, 1024 * 1024);
+    private static string Encode(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
+    private static string Sign(byte[] bytes, bool prehashed)
+    {
+        var message = bytes;
+        if (prehashed) { var digest = new Blake2bDigest(512); digest.BlockUpdate(bytes, 0, bytes.Length); message = new byte[64]; digest.DoFinal(message, 0); }
+        var signature = new byte[64];
+        Ed25519.Sign(Seed, 0, Public, 0, message, 0, message.Length, signature, 0);
+        const string comment = "timestamp:1700000000\tfile:fixture.exe\t中文\tprehashed";
+        var globalInput = signature.Concat(Encoding.UTF8.GetBytes(comment)).ToArray();
+        var global = new byte[64]; Ed25519.Sign(Seed, 0, Public, 0, globalInput, 0, globalInput.Length, global, 0);
+        return Encode("untrusted comment: independent fixture\n" + Convert.ToBase64String(new byte[] { 69, prehashed ? (byte)68 : (byte)100 }
+            .Concat(KeyId).Concat(signature).ToArray()) + "\ntrusted comment: " + comment + "\n" + Convert.ToBase64String(global) + "\n");
+    }
+    private static string MutateText(string encoded, Func<string, string> mutate) => Encode(mutate(Encoding.UTF8.GetString(Convert.FromBase64String(encoded))));
+    private static string MutatePacket(string encoded, int line, int offset) => MutateText(encoded, text => {
+        var lines = text.Split('\n'); var bytes = Convert.FromBase64String(lines[line]); bytes[offset] ^= 1;
+        lines[line] = Convert.ToBase64String(bytes); return string.Join('\n', lines); });
+    private static HttpResponseMessage Response(byte[] bytes, bool length = true) => new(HttpStatusCode.OK) {
+        Content = length ? new ByteArrayContent(bytes) : new StreamContent(new NonSeekStream(bytes)) };
+    private static HttpResponseMessage Redirect(string location) { var r = new HttpResponseMessage(HttpStatusCode.Found); r.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute); return r; }
+    private static string RepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "src-tauri", "tauri.conf.json"))) return dir.FullName;
+        throw new DirectoryNotFoundException("Repository root not found.");
+    }
+    private static async Task Reject(Func<Task> action, string name)
+    {
+        try { await action(); }
+        catch (Exception error) when (error is CryptographicException or InvalidOperationException or InvalidDataException or HttpRequestException or OperationCanceledException)
+        { Pass(name); return; }
+        throw new Exception("FAIL accepted: " + name);
+    }
+    private static void Check(bool value, string name) { if (!value) throw new Exception("FAIL: " + name); Pass(name); }
+    private static void Pass(string name) { _passed++; Console.WriteLine("PASS " + name); }
+    private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    { protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) => respond(request, token); }
+    private sealed class ProgressSink : IProgress<UpdateDownloadProgress>
+    { internal UpdateDownloadProgress? Last; public void Report(UpdateDownloadProgress value) => Last = value; }
+    private sealed class NonSeekStream(byte[] bytes) : MemoryStream(bytes)
+    { public override bool CanSeek => false; }
+    private sealed class SlowStream : Stream
+    {
+        public override bool CanRead => true; public override bool CanSeek => false; public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException(); public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        { await Task.Delay(Timeout.Infinite, cancellationToken); return 0; }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => throw new NotSupportedException(); public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException(); public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}

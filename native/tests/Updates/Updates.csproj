@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <Compile Include="../../Runvoke.WinUI/GlobalUsings.cs" />
+    <Compile Include="../../Runvoke.WinUI/Core/MinisignVerifier.cs" />
+    <Compile Include="../../Runvoke.WinUI/Core/UpdateService.cs" />
+  </ItemGroup>
+</Project>

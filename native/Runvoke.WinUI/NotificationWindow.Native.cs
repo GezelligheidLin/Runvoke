@@ -82,15 +82,19 @@ internal static class NativeWindowStyles
         var borderColor = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
         DwmSetWindowAttribute(hwnd, 34, ref borderColor, sizeof(int));
         var region = CreateRectRgn(-2, -2, -1, -1);
-        var blur = new DwmBlurBehind { Flags = 0x1 | 0x2, Enable = true, BlurRegion = region };
-        DwmEnableBlurBehindWindow(hwnd, ref blur);
-        DeleteObject(region);
+        if (region == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+        try
+        {
+            var blur = new DwmBlurBehind { Flags = 0x1 | 0x2, Enable = true, BlurRegion = region };
+            Marshal.ThrowExceptionForHR(DwmEnableBlurBehindWindow(hwnd, ref blur));
+        }
+        finally { DeleteObject(region); }
     }
 
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     [DllImport("dwmapi.dll")] private static extern int DwmEnableBlurBehindWindow(IntPtr hwnd, ref DwmBlurBehind blurBehind);
-    [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll", SetLastError = true)] private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr handle);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -127,7 +131,8 @@ internal static class NativeWindowStyles
         {
             if (_installed) return;
             _previous = SetWindowLongPtr(_hwnd, GwlWndProc, Marshal.GetFunctionPointerForDelegate(_callback));
-            _installed = _previous != IntPtr.Zero;
+            if (_previous == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+            _installed = true;
         }
 
         private IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
@@ -141,8 +146,16 @@ internal static class NativeWindowStyles
             }
             if (message == WmNcHitTest)
             {
-                var point = new NativePoint((short)(lParam.ToInt64() & 0xffff), (short)((lParam.ToInt64() >> 16) & 0xffff));
-                if (ScreenToClient(hwnd, ref point) && !_isInside(point.X, point.Y)) return HtTransparent;
+                try
+                {
+                    var point = new NativePoint((short)(lParam.ToInt64() & 0xffff), (short)((lParam.ToInt64() >> 16) & 0xffff));
+                    if (ScreenToClient(hwnd, ref point) && !_isInside(point.X, point.Y)) return HtTransparent;
+                }
+                catch (Exception error)
+                {
+                    Core.DiagnosticLog.Error("Notification.WndProc.HitTest", error);
+                    return HtTransparent;
+                }
             }
             return CallWindowProc(_previous, hwnd, message, wParam, lParam);
         }

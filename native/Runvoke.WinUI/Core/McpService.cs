@@ -177,8 +177,9 @@ public sealed class McpService(IRunvokeCore core)
             var result = await DispatchAsync(method, root.TryGetProperty("params", out var parameters) ? parameters : default);
             await WriteAsync(context, new { jsonrpc = "2.0", id, result });
         }
-        catch (Exception)
+        catch (Exception error)
         {
+            DiagnosticLog.Error("MCP.Request", error);
             context.Response.StatusCode = 400;
             await WriteAsync(context, new { error = "request_failed" });
         }
