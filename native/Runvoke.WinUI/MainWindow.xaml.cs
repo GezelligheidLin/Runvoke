@@ -41,6 +41,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private RuntimeStatus? _selectedRun;
     private GitProjectStatus? _gitStatus;
     private int _gitStatusRequest;
+    private CancellationTokenSource? _gitStatusCancellation;
     private string _logFilter = "all";
     private string _projectSearch = string.Empty;
     private bool _windowActive = true;
@@ -89,12 +90,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             var previous = _selectedProject;
             var sameProject = value is not null && previous?.Id == value.Id;
             _selectedProject = value;
-            if (value is null)
-            {
-                SelectedTasks.Clear();
-                BuildTaskCards();
-            }
-            else RefreshTaskRuntimeLabels();
+            RefreshSelectedTasks();
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedProject)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedProjectName)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanStart)));
@@ -103,9 +99,6 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedTasksEmptyText)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProjectDirectoryText)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProjectPortText)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GitStatusText)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GitBranchText)));
-            RaiseViewState();
             SyncSidebarSelection();
             RefreshVisibleRuns();
             if (sameProject)
@@ -143,16 +136,15 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     public string VisibleRunCountText => VisibleRuns.Count.ToString();
     public Visibility RunListEmptyVisibility => VisibleRuns.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    private static readonly string[] ViewStateProperties =
+    private static readonly string[] SelectedRunProperties =
     [
-        nameof(LogEmptyText), nameof(LogEmptyNote), nameof(GitBranchVisibility), nameof(GitBranchName), nameof(GitStagedText),
-        nameof(GitUnstagedText), nameof(TerminalTitle), nameof(TerminalStateText), nameof(LogControlsVisibility), nameof(StopRunVisibility),
-        nameof(LocalLogLinkVisibility), nameof(ClearRunsVisibility), nameof(VisibleRunCountText), nameof(RunListEmptyVisibility),
+        nameof(LogEmptyText), nameof(LogEmptyNote), nameof(TerminalTitle), nameof(TerminalStateText),
+        nameof(LogControlsVisibility), nameof(StopRunVisibility),
     ];
 
-    private void RaiseViewState()
+    private void NotifyProperties(params string[] properties)
     {
-        foreach (var name in ViewStateProperties) PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        foreach (var name in properties) PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 
     public ProjectGroup? SelectedGroup
@@ -178,7 +170,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedRun)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanStop)));
             if (changedRun) RefreshVisibleLogs(reset: true);
-            RaiseViewState();
+            NotifyProperties(SelectedRunProperties);
             if (changedRun) ScrollLogsToEnd();
         }
     }
@@ -243,6 +235,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         Closed += async (_, _) => await _mcp.StopAsync();
         Closed += (_, _) => _notifications.Dispose();
         Closed += (_, _) => _tray?.Dispose();
+        Closed += (_, _) =>
+        {
+            _gitStatusRequest++;
+            _gitStatusCancellation?.Cancel();
+        };
         Activated += (_, args) =>
         {
             _windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
@@ -438,11 +435,6 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         var searching = keyword.Length > 0;
         bool Matches(ProjectConfig project) => !searching ||
             string.Join(" ", project.Name, project.Directory, project.Command).Contains(keyword, StringComparison.OrdinalIgnoreCase);
-        string StateOf(ProjectConfig project)
-        {
-            var states = Runs.Where(run => run.ProjectId == project.Id).Select(run => run.State).ToArray();
-            return states.Contains("running") ? "running" : states.FirstOrDefault(state => state is "starting" or "stopping") ?? string.Empty;
-        }
         SidebarRow Reuse(string key, Func<SidebarRow> create)
         {
             if (!_sidebarRowCache.TryGetValue(key, out var row))
@@ -478,7 +470,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
                 row.Group = null;
                 row.Project = project;
                 row.Name = project.Name;
-                row.State = StateOf(project);
+                row.State = SidebarRunState(project.Id);
                 if (_pendingExpandProjects?.Contains(project.Id) == true && !SidebarRows.Contains(row))
                     row.ExpandOrder = expandOrder++;
                 row.RaiseAll();
@@ -904,27 +896,34 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private void SetGitStatus(GitProjectStatus? status)
     {
         _gitStatus = status;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GitStatusText)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GitBranchText)));
-        RaiseViewState();
+        NotifyProperties(nameof(GitBranchVisibility), nameof(GitBranchName), nameof(GitStagedText), nameof(GitUnstagedText));
     }
 
     // Show the cached status at once, then refresh it in the background and only repaint when it actually changed.
     private async Task LoadGitStatusAsync(ProjectConfig? project)
     {
         var request = ++_gitStatusRequest;
+        _gitStatusCancellation?.Cancel();
+        _gitStatusCancellation = null;
         GitProjectStatus? cached = null;
         if (project is not null) _gitStatusCache.TryGetValue(project.Directory, out cached);
         if (!Equals(_gitStatus, cached)) SetGitStatus(cached);
         if (project is null) return;
+        var cancellation = new CancellationTokenSource();
+        _gitStatusCancellation = cancellation;
         try
         {
-            var status = await _core.GetGitStatusAsync(project.Directory);
+            var status = await _core.GetGitStatusAsync(project.Directory, cancellation.Token);
+            if (request != _gitStatusRequest) return;
             _gitStatusCache[project.Directory] = status;
-            if (request != _gitStatusRequest || Equals(status, _gitStatus)) return;
-            SetGitStatus(status);
+            if (!Equals(status, _gitStatus)) SetGitStatus(status);
         }
         catch { /* Git is optional for a project. */ }
+        finally
+        {
+            if (ReferenceEquals(_gitStatusCancellation, cancellation)) _gitStatusCancellation = null;
+            cancellation.Dispose();
+        }
     }
 
     private async Task PrefetchGitStatusAsync()
@@ -936,7 +935,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             foreach (var directory in Projects.Select(project => project.Directory).ToArray())
             {
                 if (_gitStatusCache.ContainsKey(directory)) continue;
-                try { _gitStatusCache[directory] = await _core.GetGitStatusAsync(directory); }
+                try { _gitStatusCache.TryAdd(directory, await _core.GetGitStatusAsync(directory)); }
                 catch { /* Git is optional for a project. */ }
             }
         }
@@ -1124,33 +1123,61 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private void RefreshVisibleRuns()
     {
+        var visible = Runs.Where(run => SelectedProject is null || run.ProjectId == SelectedProject.Id).ToArray();
+        if (VisibleRuns.SequenceEqual(visible)) return;
         var keepRunId = _selectedRun?.RunId;
         _refreshingRuns = true;
-        VisibleRuns.Clear();
-        foreach (var run in Runs.Where(run => SelectedProject is null || run.ProjectId == SelectedProject.Id))
-            VisibleRuns.Add(run);
-        _refreshingRuns = false;
-        if (keepRunId is not null && VisibleRuns.FirstOrDefault(run => run.RunId == keepRunId) is { } kept)
+        try
+        {
+            if (VisibleRuns.Count == visible.Length && VisibleRuns.Select(run => run.RunId).SequenceEqual(visible.Select(run => run.RunId)))
+            {
+                for (int index = 0; index < visible.Length; index++)
+                    if (!ReferenceEquals(VisibleRuns[index], visible[index])) VisibleRuns[index] = visible[index];
+            }
+            else
+            {
+                VisibleRuns.Clear();
+                foreach (var run in visible) VisibleRuns.Add(run);
+            }
+        }
+        finally { _refreshingRuns = false; }
+        if (keepRunId is not null && visible.FirstOrDefault(run => run.RunId == keepRunId) is { } kept)
         {
             if (ReferenceEquals(kept, _selectedRun)) PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedRun)));
             else SelectedRun = kept;
         }
-        RaiseViewState();
+        NotifyProperties(nameof(ClearRunsVisibility), nameof(VisibleRunCountText), nameof(RunListEmptyVisibility));
     }
 
-    private void RefreshTaskRuntimeLabels()
+    private string SidebarRunState(string projectId)
     {
-        if (SelectedProject is null) return;
-        foreach (var task in SelectedProject.Tasks)
+        string state = string.Empty;
+        foreach (var run in Runs)
         {
-            var run = Runs.FirstOrDefault(item => item.ProjectId == SelectedProject.Id && item.TaskId == task.Id && item.State is ("starting" or "running" or "stopping"));
-            task.RuntimeStateText = run?.StateText is { Length: > 0 } state ? $"{state} · 点击停止" : "待运行 · 点击启动";
-            task.ActiveStateText = run?.StateText ?? string.Empty;
+            if (run.ProjectId != projectId) continue;
+            if (run.State == "running") return run.State;
+            if (state.Length == 0 && run.State is ("starting" or "stopping")) state = run.State;
         }
-        var selectedTasks = SelectedProject.Tasks.Take(3).ToArray();
+        return state;
+    }
+
+    private void RefreshSelectedTasks()
+    {
+        var selectedTasks = SelectedProject?.Tasks.Take(3).ToArray() ?? [];
+        if (SelectedTasks.SequenceEqual(selectedTasks)) return;
         SelectedTasks.Clear();
         foreach (var task in selectedTasks) SelectedTasks.Add(task);
+        if (SelectedProject is { } project)
+            foreach (var task in SelectedTasks) RefreshTaskRuntimeLabel(task, project.Id);
         BuildTaskCards();
+    }
+
+    private void RefreshTaskRuntimeLabel(ProjectTask task, string projectId)
+    {
+        var run = Runs.FirstOrDefault(item => item.ProjectId == projectId && item.TaskId == task.Id &&
+            item.State is ("starting" or "running" or "stopping"));
+        task.RuntimeStateText = run?.StateText is { Length: > 0 } state ? $"{state} · 点击停止" : "待运行 · 点击启动";
+        task.ActiveStateText = run?.StateText ?? string.Empty;
     }
 
     private void ProjectSearchBox_TextChanged(object sender, TextChangedEventArgs args)
@@ -1468,7 +1495,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         _revealCts?.Cancel();
         if (_revealSnapshot is not null)
         {
-            DropRoot.Children.Remove(_revealSnapshot);
+            WindowFrame.Children.Remove(_revealSnapshot);
             _revealSnapshot = null;
         }
         var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid);
@@ -1486,8 +1513,9 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             if (cts.IsCancellationRequested) return;
             // The old look sits underneath the live UI, which is opaque until it gets clipped below.
             snapshot = new Image { Source = bitmap, Stretch = Stretch.Fill, IsHitTestVisible = false };
+            Grid.SetRow(snapshot, Grid.GetRow(RootGrid));
             _revealSnapshot = snapshot;
-            DropRoot.Children.Insert(0, snapshot);
+            WindowFrame.Children.Insert(0, snapshot);
             var shown = new TaskCompletionSource();
             void OnOpened(object s, RoutedEventArgs e) => shown.TrySetResult();
             snapshot.ImageOpened += OnOpened;
@@ -1531,7 +1559,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             if (snapshot is not null)
             {
                 if (ReferenceEquals(_revealSnapshot, snapshot)) _revealSnapshot = null;
-                DropRoot.Children.Remove(snapshot);
+                WindowFrame.Children.Remove(snapshot);
             }
             if (ReferenceEquals(_revealCts, cts))
             {
@@ -3172,7 +3200,6 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ActiveRunSummary)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProjectCountSummary)));
         RefreshVisibleRuns();
-        RefreshTaskRuntimeLabels();
         if (SelectedRun?.RunId == run.RunId) SelectedRun = null;
     }
 
@@ -3188,7 +3215,6 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ActiveRunSummary)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProjectCountSummary)));
         RefreshVisibleRuns();
-        RefreshTaskRuntimeLabels();
         if (SelectedRun is not null && inactive.Any(run => run.RunId == SelectedRun.RunId)) SelectedRun = null;
 
     }
@@ -3205,8 +3231,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ActiveRunSummary)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProjectCountSummary)));
         RefreshVisibleRuns();
-        RefreshVisibleProjects();
-        RefreshTaskRuntimeLabels();
+        if (_sidebarRowCache.TryGetValue("p:" + status.ProjectId, out var row))
+            row.State = SidebarRunState(status.ProjectId);
+        if (SelectedProject?.Id == status.ProjectId)
+            foreach (var task in SelectedTasks.Where(task => task.Id == status.TaskId))
+                RefreshTaskRuntimeLabel(task, status.ProjectId);
         if (SelectedRun?.RunId == status.RunId ||
             (SelectedRun is null && status.State == "running" && SelectedProject?.Id == status.ProjectId))
             SelectedRun = status;
@@ -3261,16 +3290,16 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             Interlocked.Exchange(ref _logsDirty, 1);
     }
 
-    private void RefreshVisibleLogs(bool reset = false)
+    private void RefreshVisibleLogs(bool reset = false, IReadOnlyList<LogEvent>? retainedSnapshot = null)
     {
-        var snapshot = SelectedRun is { } run
+        var snapshot = retainedSnapshot ?? (SelectedRun is { } run
             ? _core.GetRecentLogs(run.RunId, LogHistoryStore.DisplayLimit)
-            : Array.Empty<LogEvent>();
+            : Array.Empty<LogEvent>());
         var previousTail = VisibleLogLines.LastOrDefault()?.Source.RowId;
         var atBottom = _logScroller is null || _logScroller.ScrollableHeight - _logScroller.VerticalOffset <= 2;
         // If a burst evicts the line under the reader, retain this bounded view
         // until they reach the bottom or explicitly select a new run/filter.
-        if (!reset && !atBottom && snapshot.Count > 0 && LogListView.ItemsPanelRoot is ItemsStackPanel panel &&
+        if (retainedSnapshot is null && !reset && !atBottom && snapshot.Count > 0 && LogListView.ItemsPanelRoot is ItemsStackPanel panel &&
             panel.FirstVisibleIndex >= 0 && panel.FirstVisibleIndex < VisibleLogLines.Count &&
             VisibleLogLines[panel.FirstVisibleIndex].Source.RowId < snapshot[0].RowId)
         {
@@ -3349,7 +3378,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         AutoScrollCheckBox.IsChecked = false;
         _logFilter = "all";
         UpdateLogFilterButtons();
-        RefreshVisibleLogs();
+        // Resolve the button's row against the same snapshot that produced it.
+        RefreshVisibleLogs(retainedSnapshot: _logSnapshot);
         var target = VisibleLogLines.FirstOrDefault(line => line.Source.RowId == id);
         if (target is not null) LogListView.ScrollIntoView(target);
     }

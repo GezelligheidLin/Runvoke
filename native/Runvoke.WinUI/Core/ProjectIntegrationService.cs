@@ -72,6 +72,7 @@ public sealed class ProjectIntegrationService
 
     private static async Task<string?> RunGitAsync(string directory, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo
@@ -88,10 +89,17 @@ public sealed class ProjectIntegrationService
         try
         {
             if (!process.Start()) return null;
-            var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-            await process.StandardError.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken);
-            return process.ExitCode == 0 ? output : null;
+            var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var errors = process.StandardError.ReadToEndAsync(cancellationToken);
+            await Task.WhenAll(output, errors, process.WaitForExitAsync(cancellationToken));
+            return process.ExitCode == 0 ? await output : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (Win32Exception) { }
+            throw;
         }
         catch (Win32Exception) { return null; }
     }

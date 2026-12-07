@@ -8,8 +8,13 @@ public sealed class EnvVariable
     public string Value { get; set; } = string.Empty;
 }
 
-public sealed class ProjectTask
+public sealed class ProjectTask : INotifyPropertyChanged
 {
+    private string _activeStateText = string.Empty;
+    private string _runtimeStateText = "待运行";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Command { get; set; } = string.Empty;
@@ -17,7 +22,17 @@ public sealed class ProjectTask
     [JsonIgnore]
     public string ModeText => Mode == "once" ? "一次任务" : "常驻服务";
     [JsonIgnore]
-    public string RuntimeStateText { get; set; } = "待运行";
+    public string RuntimeStateText
+    {
+        get => _runtimeStateText;
+        set
+        {
+            if (_runtimeStateText == value) return;
+            _runtimeStateText = value;
+            Notify(nameof(RuntimeStateText));
+            Notify(nameof(ActionText));
+        }
+    }
     [JsonIgnore]
     public string ActionText => RuntimeStateText.StartsWith("运行中", StringComparison.Ordinal) ||
         RuntimeStateText.StartsWith("启动中", StringComparison.Ordinal) ||
@@ -27,7 +42,23 @@ public sealed class ProjectTask
     [JsonIgnore]
     public string KindLabel => Mode == "once" ? "一次" : "常驻";
     [JsonIgnore]
-    public string ActiveStateText { get; set; } = string.Empty;
+    public string ActiveStateText
+    {
+        get => _activeStateText;
+        set
+        {
+            if (_activeStateText == value) return;
+            var wasActive = _activeStateText.Length > 0;
+            _activeStateText = value;
+            Notify(nameof(ActiveStateText));
+            Notify(nameof(RunningDotVisibility));
+            Notify(nameof(PendingDotVisibility));
+            if (wasActive == (_activeStateText.Length > 0)) return;
+            Notify(nameof(ActiveVisibility));
+            Notify(nameof(IdleVisibility));
+            Notify(nameof(ActionHint));
+        }
+    }
     [JsonIgnore]
     public Microsoft.UI.Xaml.Visibility ActiveVisibility => ActiveStateText.Length > 0 ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
     [JsonIgnore]
@@ -38,12 +69,15 @@ public sealed class ProjectTask
     public Microsoft.UI.Xaml.Visibility PendingDotVisibility => ActiveStateText.Length > 0 && ActiveStateText != "运行中" ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
     [JsonIgnore]
     public string ActionHint => ActiveStateText.Length > 0 ? $"停止「{Name}」" : $"启动「{Name}」";
+
+    private void Notify(string property) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
 }
 
 public sealed class SidebarRow : System.ComponentModel.INotifyPropertyChanged
 {
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     private bool _isSelected;
+    private string _state = string.Empty;
 
     public bool IsSelected
     {
@@ -68,7 +102,18 @@ public sealed class SidebarRow : System.ComponentModel.INotifyPropertyChanged
     public string Name { get; set; } = string.Empty;
     public string CountLabel { get; set; } = string.Empty;
     public bool Collapsed { get; set; }
-    public string State { get; set; } = string.Empty;
+    public string State
+    {
+        get => _state;
+        set
+        {
+            if (_state == value) return;
+            _state = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IdleDotVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RunningDotVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(BusyDotVisibility)));
+        }
+    }
     public int ExpandOrder { get; set; } = -1;
     public string Directory => Project?.Directory ?? string.Empty;
     public string PortLabel => Project?.PortLabel ?? string.Empty;

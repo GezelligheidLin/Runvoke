@@ -165,7 +165,11 @@ public sealed class NativeRunvokeCore : IRunvokeCore
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        await _supervisor.StopAllAsync(timeout.Token);
+        try { await _supervisor.StopAllAsync(timeout.Token); }
+        catch (OperationCanceledException error) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"停止全部任务超时。{Environment.NewLine}{error.Message}", error);
+        }
     }
 
     public void ForgetRun(string runId)
@@ -185,9 +189,12 @@ public sealed class NativeRunvokeCore : IRunvokeCore
 
     public void OpenProjectInVisualStudioCode(string directory) => _projectIntegration.OpenInVisualStudioCode(directory);
 
+    /// <summary>Saves a dropped folder under its directory name with a detected startup command.</summary>
     public async Task<ProjectConfig> CreateDetectedProjectAsync(string directory, CancellationToken cancellationToken = default)
     {
         var project = await DetectProjectAsync(directory, cancellationToken);
+        var folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(project.Directory));
+        if (!string.IsNullOrWhiteSpace(folderName)) project.Name = folderName;
         var workspace = _workspace ?? await _store.LoadAsync(cancellationToken);
         if (workspace.Projects.Any(existing =>
             TryNormalizeDirectory(existing.Directory) is { } existingDirectory &&

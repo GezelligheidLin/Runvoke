@@ -49,7 +49,6 @@ public sealed class McpService(IRunvokeCore core)
     private HttpListener? _listener;
     private CancellationTokenSource? _cancellation;
     private Task? _loop;
-    private string _token = string.Empty;
     private readonly SemaphoreSlim _gate = new(1, 1);
     public bool PreviewUpdatesEnabled { get; set; }
 
@@ -96,14 +95,15 @@ public sealed class McpService(IRunvokeCore core)
             await StopCoreAsync();
             if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("MCP 令牌不能为空。");
             if (port is < 1024 or > 65535) throw new InvalidOperationException("MCP 端口必须位于 1024-65535。");
-            _token = token;
+            var tokenDigest = SHA256.HashData(Encoding.UTF8.GetBytes(token));
             Port = port;
             var listener = new HttpListener();
             listener.Prefixes.Add($"http://127.0.0.1:{port}/mcp/");
             listener.Start();
             _listener = listener;
             _cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _loop = Task.Run(() => AcceptLoopAsync(listener, _cancellation.Token), _cancellation.Token);
+            var listenerToken = _cancellation.Token;
+            _loop = Task.Run(() => AcceptLoopAsync(listener, tokenDigest, listenerToken), listenerToken);
         }
         finally { _gate.Release(); }
     }
@@ -133,10 +133,9 @@ public sealed class McpService(IRunvokeCore core)
         _listener = null;
         _cancellation?.Dispose();
         _cancellation = null;
-        _token = string.Empty;
     }
 
-    private async Task AcceptLoopAsync(HttpListener listener, CancellationToken cancellationToken)
+    private async Task AcceptLoopAsync(HttpListener listener, byte[] tokenDigest, CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested && listener.IsListening)
         {
@@ -144,15 +143,16 @@ public sealed class McpService(IRunvokeCore core)
             try { context = await listener.GetContextAsync(); }
             catch (HttpListenerException) { break; }
             catch (ObjectDisposedException) { break; }
-            _ = Task.Run(() => HandleAsync(context), cancellationToken);
+            _ = Task.Run(() => HandleAsync(context, tokenDigest, cancellationToken));
         }
     }
 
-    private async Task HandleAsync(HttpListenerContext context)
+    private async Task HandleAsync(HttpListenerContext context, byte[] tokenDigest, CancellationToken cancellationToken)
     {
         try
         {
-            if (!string.Equals(context.Request.Headers["Authorization"], $"Bearer {_token}", StringComparison.Ordinal))
+            if (cancellationToken.IsCancellationRequested) return;
+            if (!MatchesBearerToken(context.Request.Headers["Authorization"], tokenDigest))
             {
                 context.Response.StatusCode = 401;
                 await WriteAsync(context, new { error = "unauthorized" });
@@ -179,11 +179,21 @@ public sealed class McpService(IRunvokeCore core)
         }
         catch (Exception error)
         {
+            if (cancellationToken.IsCancellationRequested) return;
             DiagnosticLog.Error("MCP.Request", error);
             context.Response.StatusCode = 400;
             await WriteAsync(context, new { error = "request_failed" });
         }
         finally { context.Response.Close(); }
+    }
+
+    private static bool MatchesBearerToken(string? authorization, ReadOnlySpan<byte> tokenDigest)
+    {
+        const string prefix = "Bearer ";
+        if (authorization is null || !authorization.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        Span<byte> digest = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(authorization.AsSpan(prefix.Length).ToString()), digest);
+        return CryptographicOperations.FixedTimeEquals(digest, tokenDigest);
     }
 
     private async Task<object> DispatchAsync(string? method, JsonElement parameters)

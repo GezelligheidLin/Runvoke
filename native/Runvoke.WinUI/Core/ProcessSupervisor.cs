@@ -11,7 +11,12 @@ public sealed class ProcessSupervisor
     private readonly ConcurrentDictionary<string, ManagedRun> _runs = [];
     private readonly ConcurrentDictionary<string, RuntimeStatus> _history = [];
     private readonly object _startGate = new();
-    private int _stopAllInProgress;
+    private readonly Func<Process, Task> _observeExit;
+    private bool _stopAllInProgress;
+
+    public ProcessSupervisor() : this(process => process.WaitForExitAsync()) { }
+
+    internal ProcessSupervisor(Func<Process, Task> observeExit) => _observeExit = observeExit;
 
     public event EventHandler<LogEvent>? LogReceived;
     public event EventHandler<RuntimeStatus>? RuntimeStatusChanged;
@@ -41,7 +46,7 @@ public sealed class ProcessSupervisor
         lock (_startGate)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Volatile.Read(ref _stopAllInProgress) != 0)
+            if (_stopAllInProgress)
                 throw new InvalidOperationException("正在停止全部运行实例，请稍后重试。");
             if (!Directory.Exists(project.Directory))
                 throw new DirectoryNotFoundException($"项目目录不存在：{project.Directory}");
@@ -49,8 +54,7 @@ public sealed class ProcessSupervisor
                 throw new InvalidOperationException("任务命令不能为空。");
             if (string.Equals(task.Mode, "service", StringComparison.OrdinalIgnoreCase) &&
                 _runs.Values.Any(run => run.Project.Id == project.Id &&
-                    run.Task.Id == task.Id &&
-                    !run.Completion.Task.IsCompleted))
+                    run.Task.Id == task.Id))
                 throw new InvalidOperationException("该常驻任务已经在运行。");
 
         var runId = Guid.NewGuid().ToString("N");
@@ -98,7 +102,7 @@ public sealed class ProcessSupervisor
         // Start both pipes before observing exit so short-lived commands retain their tail.
         run.StreamTasks.Add(Task.Run(() => ReadStreamAsync(run, process.StandardOutput, "stdout")));
         run.StreamTasks.Add(Task.Run(() => ReadStreamAsync(run, process.StandardError, "stderr")));
-        _ = CompleteAsync(run);
+        _ = DiagnosticLog.ObserveAsync(CompleteAsync(run), "Process.Complete");
             return Task.FromResult(status);
         }
     }
@@ -107,28 +111,79 @@ public sealed class ProcessSupervisor
     {
         if (!_runs.TryGetValue(runId, out var run))
             throw new KeyNotFoundException($"运行实例不存在：{runId}");
+        return await StopAsync(run, cancellationToken);
+    }
 
-        run.StopRequested = true;
-        PublishStatus(run.CreateStatus("stopping", run.Pid, null));
+    private async Task<RuntimeStatus> StopAsync(ManagedRun run, CancellationToken cancellationToken, bool recoveringExit = false)
+    {
+        await run.StopGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (run.StopVerified) return await run.Completion.Task;
+            var status = await StopCoreAsync(run, cancellationToken, recoveringExit);
+            if (run.StopRequested)
+            {
+                run.Job?.Dispose();
+                run.StopVerified = true;
+                _runs.TryRemove(run.RunId, out _);
+                EmitSystemLog(run, run.RecoveringExit ? "进程退出监视异常，已回收任务进程" : "任务已停止");
+                PublishStatus(status);
+            }
+            return status;
+        }
+        finally { run.StopGate.Release(); }
+    }
+
+    private async Task<RuntimeStatus> StopCoreAsync(ManagedRun run, CancellationToken cancellationToken, bool recoveringExit)
+    {
+        lock (run)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!run.StopRequested && run.Completion.Task.IsCompleted)
+                return run.Completion.Task.GetAwaiter().GetResult();
+            if (!run.StopRequested)
+            {
+                run.StopRequested = true;
+                run.RecoveringExit = recoveringExit;
+                if (!recoveringExit) PublishStatus(run.CreateStatus("stopping", run.Pid, null));
+            }
+        }
         var notices = new List<string>();
+        var descendants = run.PendingDescendants;
+        var unverifiedDescendants = run.UnverifiedDescendants;
         // A child can spawn between Process.Start and job assignment, and a
         // dev-server wrapper may restart its own children. Re-attach and kill the
         // whole snapshot a few times, mirroring the Tauri baseline.
         for (var attempt = 0; attempt < 3; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            try { run.Job?.Terminate(); }
-            catch (Exception error) { notices.Add($"终止 Job Object 失败：{error.Message}"); }
-            foreach (var pid in WindowsProcessTree.Descendants(run.Pid))
+            lock (run)
             {
-                if (pid == Environment.ProcessId) continue;
-                try { run.Job?.AttachPid(pid); } catch { }
-                WindowsProcessTree.TerminatePid(pid);
+                var pids = run.Completion.Task.IsCompleted ? Array.Empty<int>() : WindowsProcessTree.Descendants(run.Pid);
+                foreach (var pid in pids)
+                {
+                    if (pid == Environment.ProcessId || descendants.ContainsKey(pid)) continue;
+                    var child = WindowsProcessTree.OpenTrackedProcess(pid);
+                    if (child is not null)
+                    {
+                        descendants.Add(pid, child);
+                        unverifiedDescendants.Remove(pid);
+                    }
+                    try { run.Job?.AttachPid(pid); } catch { }
+                    if (child is not null) TryKillChild(child);
+                    else
+                    {
+                        unverifiedDescendants.Add(pid);
+                        WindowsProcessTree.TerminatePid(pid);
+                    }
+                }
+                try { run.Job?.Terminate(); }
+                catch (InvalidOperationException error) { notices.Add($"终止 Job Object 失败：{error.Message}"); }
             }
             if (attempt < 2) await Task.Delay(80, cancellationToken);
         }
 
-        var exited = await WaitForExitAsync(run.Process, TimeSpan.FromSeconds(3), run);
+        var exited = run.ExitConfirmed.Task.IsCompleted || await WaitForExitAsync(run.Process, TimeSpan.FromSeconds(3), run);
         if (!exited)
         {
             try { run.Process.Kill(); } catch { }
@@ -139,68 +194,152 @@ public sealed class ProcessSupervisor
             try { run.Process.Kill(entireProcessTree: true); } catch { }
             exited = await WaitForExitAsync(run.Process, TimeSpan.FromSeconds(1), run);
         }
-        if (!exited || WindowsProcessTree.Descendants(run.Pid).Count > 0)
+        if (!exited)
             throw new InvalidOperationException("停止任务超时，仍有进程未退出，请稍后重试。");
+        run.ExitConfirmed.TrySetResult();
 
-        foreach (var notice in notices) EmitSystemLog(run, $"回收提示：{notice}");
-        // The exit observer drains both pipes before publishing the terminal status.
-        return await run.Completion.Task.WaitAsync(TimeSpan.FromSeconds(8), cancellationToken);
-    }
+        foreach (var child in descendants.Values) TryKillChild(child);
+        if (unverifiedDescendants.Any(WindowsProcessTree.IsPresent))
+            throw new InvalidOperationException("无法验证部分子进程已退出，请稍后重试。");
 
-    public async Task StopAllAsync(CancellationToken cancellationToken = default)
-    {
-        if (Interlocked.Exchange(ref _stopAllInProgress, 1) != 0)
-            throw new InvalidOperationException("已经有一个停止全部任务的操作正在进行。");
-        var failures = new List<string>();
+        using var childTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        childTimeout.CancelAfter(TimeSpan.FromSeconds(3));
         try
         {
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var activeRunIds = _runs.Keys.ToArray();
-                if (activeRunIds.Length == 0) break;
-                foreach (var runId in activeRunIds)
-                {
-                    try { await StopAsync(runId, cancellationToken); }
-                    catch (KeyNotFoundException) { /* completed between snapshot and stop */ }
-                    catch (InvalidOperationException error) { failures.Add(error.Message); }
-                }
-            }
-            if (failures.Count > 0) throw new InvalidOperationException(failures[0]);
+            await Task.WhenAll(descendants.Values.Select(child => child.WaitForExitAsync(childTimeout.Token)));
+            while (run.Job is { } job && job.HasActiveProcesses())
+                await Task.Delay(50, childTimeout.Token);
         }
-        finally { Volatile.Write(ref _stopAllInProgress, 0); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("仍有子进程未退出。");
+        }
+
+        foreach (var notice in notices) EmitSystemLog(run, $"回收提示：{notice}");
+        // Keep descendant handles across failures so another stop can verify them.
+        var result = await run.Completion.Task.WaitAsync(TimeSpan.FromSeconds(8), cancellationToken);
+        foreach (var child in descendants.Values) child.Dispose();
+        descendants.Clear();
+        unverifiedDescendants.Clear();
+        return result;
+    }
+
+    private static void TryKillChild(Process child)
+    {
+        try { if (!child.HasExited) child.Kill(); }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
+
+    /// <summary>Stops every run active at the start of the operation and reports each failure.</summary>
+    public async Task StopAllAsync(CancellationToken cancellationToken = default)
+    {
+        ManagedRun[] activeRuns;
+        lock (_startGate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_stopAllInProgress)
+                throw new InvalidOperationException("已经有一个停止全部任务的操作正在进行。");
+            activeRuns = _runs.Values.ToArray();
+            _stopAllInProgress = true;
+        }
+        try
+        {
+            var results = await Task.WhenAll(activeRuns.Select(run => StopForBatchAsync(run, cancellationToken)));
+            var failures = results.OfType<string>().ToArray();
+            if (failures.Length == 0) return;
+            var message = $"有 {failures.Length} 个运行实例未确认停止：{Environment.NewLine}{string.Join(Environment.NewLine, failures)}";
+            if (cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException(message, cancellationToken);
+            throw new InvalidOperationException(message);
+        }
+        finally
+        {
+            lock (_startGate) _stopAllInProgress = false;
+        }
+    }
+
+    private async Task<string?> StopForBatchAsync(ManagedRun run, CancellationToken cancellationToken)
+    {
+        try { await StopAsync(run, cancellationToken); }
+        catch (Exception error)
+        {
+            var reason = error switch
+            {
+                TimeoutException timeout => $"等待任务清理超时：{timeout.Message}",
+                OperationCanceledException => "超过批量停止时限或操作已取消",
+                _ => error.Message
+            };
+            return run.Redact($"「{run.Project.Name} / {run.Task.Name}」（{run.RunId}）：{reason}");
+        }
+        return null;
     }
 
     private static async Task<bool> WaitForExitAsync(Process process, TimeSpan timeout, ManagedRun run)
     {
+        var elapsed = Stopwatch.StartNew();
         try
         {
-            await process.WaitForExitAsync().WaitAsync(timeout);
+            using var deadline = new CancellationTokenSource(timeout);
+            await process.WaitForExitAsync(deadline.Token);
             return true;
         }
-        catch (TimeoutException)
+        catch (OperationCanceledException)
         {
-            try { return process.HasExited; }
-            catch (InvalidOperationException) { return run.Completion.Task.IsCompleted; }
+            return run.ExitConfirmed.Task.IsCompleted || HasExited(process);
         }
-        catch (InvalidOperationException) { return true; }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // If the OS exit notification fails, confirm exit via the process handle.
+            while (!run.ExitConfirmed.Task.IsCompleted && !HasExited(process) && elapsed.Elapsed < timeout)
+                await Task.WhenAny(run.ExitConfirmed.Task, Task.Delay(50));
+            return run.ExitConfirmed.Task.IsCompleted || HasExited(process);
+        }
     }
 
     private async Task CompleteAsync(ManagedRun run)
     {
-        try { await run.Process.WaitForExitAsync(); } catch { return; }
+        try { await _observeExit(run.Process); }
+        catch (Exception error)
+        {
+            DiagnosticLog.Error("Process.WaitForExit", error);
+            if (!HasExited(run.Process))
+            {
+                // Stop verifies the process tree while this observer resumes pipe cleanup
+                // as soon as either path can confirm the root process has exited.
+                _ = DiagnosticLog.ObserveAsync(StopAsync(run, CancellationToken.None, recoveringExit: true),
+                    "Process.RecoverExitObservation");
+                while (!run.ExitConfirmed.Task.IsCompleted && !HasExited(run.Process))
+                    await Task.WhenAny(run.ExitConfirmed.Task, Task.Delay(250));
+            }
+        }
+        run.ExitConfirmed.TrySetResult();
         // Do not let a detached descendant holding the stdout pipe block the
         // run from reaching a terminal state.
         run.PipeCancellation.CancelAfter(TimeSpan.FromSeconds(5));
-        await Task.WhenAll(run.StreamTasks);
-        int exitCode = run.Process.ExitCode;
-        string state = run.StopRequested ? "stopped" : exitCode == 0 ? "succeeded" : "failed";
-        var status = run.CreateStatus(state, run.Pid, exitCode);
-        EmitSystemLog(run, run.StopRequested ? "任务已停止" : $"任务已结束 · code {exitCode}");
-        run.Dispose();
-        _runs.TryRemove(run.RunId, out _);
-        PublishStatus(status);
-        run.Completion.TrySetResult(status);
+        try { await Task.WhenAll(run.StreamTasks); }
+        catch (Exception error) { DiagnosticLog.Error("Process.DrainOutput", error); }
+        int? exitCode = null;
+        try { exitCode = run.Process.ExitCode; }
+        catch (Exception error) { DiagnosticLog.Error("Process.ReadExitCode", error); }
+        lock (run)
+        {
+            string state = run.RecoveringExit ? "failed" : run.StopRequested ? "stopped" : exitCode == 0 ? "succeeded" : "failed";
+            var status = run.CreateStatus(state, run.Pid, exitCode);
+            if (!run.StopRequested) EmitSystemLog(run, exitCode is { } code ? $"任务已结束 · code {code}" : "任务已结束，无法读取退出码");
+            run.DisposeProcess();
+            if (!run.StopRequested) run.Job?.Dispose();
+            if (!run.StopRequested) PublishStatus(status);
+            run.Completion.TrySetResult(status);
+            if (!run.StopRequested) _runs.TryRemove(run.RunId, out _);
+        }
+    }
+
+    private static bool HasExited(Process process)
+    {
+        try { return process.HasExited; }
+        catch (InvalidOperationException) { return false; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
     }
 
     private void EmitSystemLog(ManagedRun run, string message) =>
@@ -309,7 +448,7 @@ public sealed class ProcessSupervisor
         return startInfo;
     }
 
-    private sealed class ManagedRun : IDisposable
+    private sealed class ManagedRun
     {
         public ManagedRun(string runId, ProjectConfig project, ProjectTask task, Process process)
         {
@@ -330,7 +469,13 @@ public sealed class ProcessSupervisor
         public int Pid { get; }
         public WindowsJob? Job { get; set; }
         public bool StopRequested { get; set; }
+        public bool RecoveringExit { get; set; }
+        public bool StopVerified { get; set; }
+        public TaskCompletionSource ExitConfirmed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<RuntimeStatus> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public SemaphoreSlim StopGate { get; } = new(1);
+        public Dictionary<int, Process> PendingDescendants { get; } = [];
+        public HashSet<int> UnverifiedDescendants { get; } = [];
         private readonly string[] _secrets;
         public List<Task> StreamTasks { get; } = [];
         public CancellationTokenSource PipeCancellation { get; } = new();
@@ -345,10 +490,9 @@ public sealed class ProcessSupervisor
             RunId, Project.Id, Task.Id, Task.Name, Task.Mode, state,
             pid is null ? null : (uint)pid, StartedAt, exitCode);
 
-        public void Dispose()
+        public void DisposeProcess()
         {
             PipeCancellation.Dispose();
-            Job?.Dispose();
             Process.Dispose();
         }
     }
@@ -390,6 +534,32 @@ public sealed class ProcessSupervisor
             if (handle == IntPtr.Zero) return;
             try { TerminateProcess(handle, 1); }
             finally { CloseHandle(handle); }
+        }
+
+        public static bool IsPresent(int pid)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                return true;
+            }
+            catch (ArgumentException) { return false; }
+        }
+
+        public static Process? OpenTrackedProcess(int pid)
+        {
+            Process? process = null;
+            try
+            {
+                process = Process.GetProcessById(pid);
+                _ = process.SafeHandle;
+                return process;
+            }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            process?.Dispose();
+            return null;
         }
 
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -461,7 +631,17 @@ public sealed class ProcessSupervisor
 
         public void Terminate()
         {
-            if (_handle != IntPtr.Zero) TerminateJobObject(_handle, 1);
+            if (_handle != IntPtr.Zero && !TerminateJobObject(_handle, 1))
+                ThrowLastError("无法终止 Windows Job Object");
+        }
+
+        public bool HasActiveProcesses()
+        {
+            const int basicAccountingInformation = 1;
+            if (!QueryInformationJobObject(_handle, basicAccountingInformation, out var info,
+                    (uint)Marshal.SizeOf<JobObjectBasicAccountingInformation>(), IntPtr.Zero))
+                ThrowLastError("无法确认 Windows Job Object 是否已清空");
+            return info.ActiveProcesses > 0;
         }
 
         public void AttachPid(int processId)
@@ -492,9 +672,25 @@ public sealed class ProcessSupervisor
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool TerminateJobObject(IntPtr job, uint exitCode);
         [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool QueryInformationJobObject(IntPtr job, int infoClass,
+            out JobObjectBasicAccountingInformation info, uint length, IntPtr returnLength);
+        [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr handle);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobObjectBasicAccountingInformation
+        {
+            public long TotalUserTime;
+            public long TotalKernelTime;
+            public long ThisPeriodTotalUserTime;
+            public long ThisPeriodTotalKernelTime;
+            public uint TotalPageFaultCount;
+            public uint TotalProcesses;
+            public uint ActiveProcesses;
+            public uint TotalTerminatedProcesses;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct JobObjectBasicLimitInformation
