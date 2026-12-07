@@ -104,7 +104,7 @@ internal static class Program
         using var sourceLease = new DirectoryLease(leasedDirectories);
         InstallTransaction transaction;
         using (var targetLease = new DirectoryLease(DirectoryPaths(target)))
-            transaction = new InstallTransaction(source, target);
+            transaction = new InstallTransaction(source, target, stage => SetupLog.Write("install." + stage));
         using (transaction)
         {
             DataMigration migration;

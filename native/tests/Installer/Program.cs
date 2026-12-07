@@ -162,11 +162,16 @@ internal static class InstallerTests
         {
             Assert(File.ReadAllText(Path.Combine(target, "coreclr.dll")) == "old");
             upgrade.Publish();
-            Assert(Directory.Exists(upgrade.Previous));
+            var previous = upgrade.Previous;
+            Assert(previous != null && Directory.Exists(previous));
             Assert(File.ReadAllText(Path.Combine(target, "coreclr.dll")) == "new");
+            Assert(File.ReadAllText(Path.Combine(target, "user/notes.txt")) == "keep");
+            Assert(!File.Exists(Path.Combine(previous!, "user/notes.txt")));
+            Assert(File.Exists(Path.Combine(previous!, "coreclr.dll")));
             upgrade.Complete();
-            Assert(File.ReadAllText(Path.Combine(upgrade.Previous!, "user/notes.txt")) == "keep");
+            Assert(!Directory.Exists(previous!));
         }
+        Assert(File.ReadAllText(Path.Combine(target, "user/notes.txt")) == "keep");
         Assert(Directory.Exists(Path.Combine(target, "empty-user")));
         var helper = Path.Combine(target, "Runvoke.Setup.exe");
         FileUninstaller.Run(target, helper);
@@ -191,18 +196,27 @@ internal static class InstallerTests
     }
     private static void Rollback()
     {
-        foreach (var boundary in new[] { "old-renamed", "published" })
         {
             var target = Dir("rollback"); Manifest(target, "old.exe"); Put(target, "old.exe", "old");
             var before = Directory.GetDirectories(_root, ".runvoke-stage-*").Length;
             Reject(() =>
             {
-                using var tx = new InstallTransaction(Payload(), target, name => { if (name == boundary) throw new SetupFailure("injected"); });
+                using var tx = new InstallTransaction(Payload(), target, name => { if (name == "published") throw new SetupFailure("injected"); });
                 tx.Publish();
             });
             Assert(File.ReadAllText(Path.Combine(target, "old.exe")) == "old");
             Assert(!File.Exists(Path.Combine(target, "coreclr.dll")));
+            Assert(InstallManifest.Read(target, false).SequenceEqual(new[] { "old.exe" }));
             Assert(Directory.GetDirectories(_root, ".runvoke-stage-*").Length == before);
+        }
+        {
+            var fresh = Path.Combine(_root, "fresh-rollback-" + Guid.NewGuid().ToString("N"));
+            Reject(() =>
+            {
+                using var tx = new InstallTransaction(Payload(), fresh, name => { if (name == "old-renamed") throw new SetupFailure("injected"); });
+                tx.Publish();
+            });
+            Assert(!Directory.Exists(fresh));
         }
         var newTarget = Path.Combine(_root, "not-yet-present");
         using (var tx = new InstallTransaction(Payload(), newTarget)) tx.Publish();

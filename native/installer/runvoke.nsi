@@ -9,10 +9,10 @@ SetCompressor /SOLID lzma
 !include "x64.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.2.0-dev.10"
+  !define APP_VERSION "0.2.0-dev.11"
 !endif
 !ifndef FILE_VERSION
-  !define FILE_VERSION "0.2.0.10"
+  !define FILE_VERSION "0.2.0.11"
 !endif
 !ifndef PAYLOAD_DIR
   !error "PAYLOAD_DIR is required"

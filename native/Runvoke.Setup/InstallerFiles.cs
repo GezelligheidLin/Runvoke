@@ -242,10 +242,15 @@ internal sealed class InstallTransaction : IDisposable
     internal string? Previous { get; private set; }
     private bool _published;
     private bool _finished;
-    private readonly bool _existed;
+    private bool _inPlace;
+    private bool _restored;
+    private bool _existed;
     private readonly List<string> _newFiles;
     private readonly List<string> _oldFiles;
     private readonly HashSet<string> _oldSnapshot;
+    private readonly Dictionary<string, byte[]> _unknownDigests = new(SafePaths.Comparer);
+    private readonly List<string> _replaced = [];
+    private readonly List<string> _created = [];
     private readonly Action<string>? _checkpoint;
 
     internal InstallTransaction(string source, string target, Action<string>? checkpoint = null)
@@ -262,6 +267,9 @@ internal sealed class InstallTransaction : IDisposable
         if (_existed && Directory.EnumerateFileSystemEntries(target).Any())
             _oldFiles = InstallManifest.Read(target, false);
         _oldSnapshot = new HashSet<string>(SafePaths.Files(target), SafePaths.Comparer);
+        // An existing installation rewrites files in place: the install directory may be the
+        // working directory of other programs (editors, terminals), which forbids renaming it.
+        _inPlace = _existed && _oldSnapshot.Count > 0;
         var parent = Path.GetDirectoryName(target) ?? throw new SetupFailure("target.parent-required");
         SafePaths.NoReparse(parent);
         SafePaths.CreateDirectory(parent);
@@ -274,10 +282,17 @@ internal sealed class InstallTransaction : IDisposable
             foreach (var relative in _oldSnapshot.Where(p => !oldOwned.Contains(p)))
             {
                 if (newOwned.Contains(relative)) throw new SetupFailure("target.unknown-file-conflict");
-                SafePaths.Copy(SafePaths.Under(target, relative), SafePaths.Under(Stage, relative));
+                if (_inPlace)
+                {
+                    using var input = SafePaths.ReadFile(SafePaths.Under(target, relative));
+                    _unknownDigests[relative] = SHA256.HashData(input);
+                }
+                else
+                    SafePaths.Copy(SafePaths.Under(target, relative), SafePaths.Under(Stage, relative));
             }
-            // Preserve empty user directories too; never follow junctions.
-            CopyEmptyDirectories(target, Stage);
+            if (!_inPlace)
+                // Preserve empty user directories too; never follow junctions.
+                CopyEmptyDirectories(target, Stage);
             foreach (var relative in _newFiles)
                 SafePaths.Copy(SafePaths.Under(source, relative), SafePaths.Under(Stage, relative));
             InstallManifest.Write(Stage, _newFiles);
@@ -285,12 +300,26 @@ internal sealed class InstallTransaction : IDisposable
             foreach (var relative in _newFiles)
                 if (!SafePaths.Same(SafePaths.Under(source, relative), SafePaths.Under(Stage, relative)))
                     throw new SetupFailure("payload.stage-changed");
+            if (_inPlace) BackupOwnedFiles();
             _checkpoint?.Invoke("staged");
         }
         catch
         {
             SafePaths.DeleteOwnedTree(Stage);
+            if (Previous != null && Directory.Exists(Previous)) SafePaths.DeleteOwnedTree(Previous);
+            Previous = null;
             throw;
+        }
+    }
+
+    private void BackupOwnedFiles()
+    {
+        Previous = Path.Combine(Path.GetDirectoryName(Target)!, ".runvoke-previous-" + Guid.NewGuid().ToString("N"));
+        SafePaths.CreateDirectory(Previous);
+        foreach (var relative in _oldFiles.Append(SafePaths.ManifestName))
+        {
+            var source = SafePaths.Under(Target, relative);
+            if (File.Exists(source)) SafePaths.Copy(source, SafePaths.Under(Previous, relative));
         }
     }
 
@@ -311,22 +340,32 @@ internal sealed class InstallTransaction : IDisposable
     {
         SafePaths.NoReparse(Target);
         SafePaths.NoReparse(Stage);
+        if (_existed && _oldSnapshot.Count == 0)
+        {
+            Directory.Delete(Target, false);
+            _existed = false;
+        }
         if (_existed)
         {
             if (!_oldSnapshot.SetEquals(SafePaths.Files(Target))) throw new SetupFailure("target.changed-during-install");
-            // Verify unknown files haven't changed since they were copied.
-            var owned = new HashSet<string>(_oldFiles, SafePaths.Comparer) { SafePaths.ManifestName };
-            foreach (var relative in _oldSnapshot.Where(p => !owned.Contains(p)))
-                if (!SafePaths.Same(SafePaths.Under(Target, relative), SafePaths.Under(Stage, relative)))
+            foreach (var (relative, digest) in _unknownDigests)
+            {
+                var path = SafePaths.Under(Target, relative);
+                if (!File.Exists(path)) throw new SetupFailure("target.changed-during-install");
+                using var input = SafePaths.ReadFile(path);
+                if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(input), digest))
                     throw new SetupFailure("target.changed-during-install");
-            Previous = Path.Combine(Path.GetDirectoryName(Target)!, ".runvoke-previous-" + Guid.NewGuid().ToString("N"));
-            Directory.Move(Target, Previous);
+            }
         }
         else if (SafePaths.Attributes(Target).HasValue) throw new SetupFailure("target.appeared-during-install");
         try
         {
-            _checkpoint?.Invoke("old-renamed");
-            Directory.Move(Stage, Target);
+            if (_inPlace) PublishInPlace();
+            else
+            {
+                _checkpoint?.Invoke("old-renamed");
+                Directory.Move(Stage, Target);
+            }
             _published = true;
             _checkpoint?.Invoke("published");
         }
@@ -334,6 +373,45 @@ internal sealed class InstallTransaction : IDisposable
         {
             Rollback();
             throw;
+        }
+    }
+
+    private void PublishInPlace()
+    {
+        foreach (var relative in _newFiles)
+        {
+            var destination = SafePaths.Under(Target, relative);
+            SafePaths.CreateDirectory(Path.GetDirectoryName(destination)!);
+            var existed = File.Exists(destination);
+            ReplaceWithRetry(SafePaths.Under(Stage, relative), destination);
+            (existed ? _replaced : _created).Add(relative);
+        }
+        // The manifest changes last so an interrupted update is detected and repaired next run.
+        ReplaceWithRetry(SafePaths.Under(Stage, SafePaths.ManifestName), SafePaths.Under(Target, SafePaths.ManifestName));
+        _replaced.Add(SafePaths.ManifestName);
+    }
+
+    private static void ReplaceWithRetry(string source, string destination)
+    {
+        var temporary = Path.Combine(Path.GetDirectoryName(destination)!, ".runvoke-tmp-" + Guid.NewGuid().ToString("N"));
+        SafePaths.Copy(source, temporary);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Move(temporary, destination, true);
+                return;
+            }
+            catch (IOException) when (attempt < 40)
+            {
+                // Antivirus scans and editors briefly open files; retry instead of failing the install.
+                Thread.Sleep(250);
+            }
+            catch
+            {
+                try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                throw;
+            }
         }
     }
 
@@ -347,6 +425,19 @@ internal sealed class InstallTransaction : IDisposable
     {
         // Once external uninstall steps have succeeded, never roll back to a partially cleaned tree.
         _finished = true;
+        if (_inPlace)
+        {
+            var removed = false;
+            foreach (var relative in _oldFiles.Where(path => !_newFiles.Contains(path, SafePaths.Comparer)))
+            {
+                if (TryDelete(SafePaths.Under(Target, relative))) removed = true;
+            }
+            if (removed) _checkpoint?.Invoke("obsolete-files-retained");
+            SafePaths.DeleteOwnedTree(Stage);
+            if (Previous != null && Directory.Exists(Previous)) SafePaths.DeleteOwnedTree(Previous);
+            Previous = null;
+            return;
+        }
         if (Previous != null)
         {
             // Only remove old owned files. Unknowns remain in the backup as an extra safety copy.
@@ -359,6 +450,21 @@ internal sealed class InstallTransaction : IDisposable
         }
     }
 
+    private static bool TryDelete(string path)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                if (File.Exists(path)) File.Delete(path);
+                return false;
+            }
+            catch (IOException) when (attempt < 20) { Thread.Sleep(250); }
+            catch (IOException) { return true; }
+            catch (UnauthorizedAccessException) { return true; }
+        }
+    }
+
     internal static void RemoveEmptyDirectories(string directory)
     {
         SafePaths.NoReparse(directory);
@@ -368,6 +474,25 @@ internal sealed class InstallTransaction : IDisposable
 
     private void Rollback()
     {
+        if (_inPlace)
+        {
+            if (!_restored && (_replaced.Count > 0 || _created.Count > 0))
+            {
+                _restored = true;
+                foreach (var relative in _created)
+                {
+                    try { File.Delete(SafePaths.Under(Target, relative)); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+                foreach (var relative in _replaced)
+                {
+                    var backup = SafePaths.Under(Previous!, relative);
+                    if (File.Exists(backup)) ReplaceWithRetry(backup, SafePaths.Under(Target, relative));
+                }
+            }
+            return;
+        }
         if (_published)
         {
             // Move the new installation back to our staging path before restoring the old one.
