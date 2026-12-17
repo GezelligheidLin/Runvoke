@@ -448,6 +448,7 @@ public sealed class McpService(IRunvokeCore core)
     private async Task<object> BatchDeleteProjectsAsync(JsonElement arguments)
     {
         var ids = ReadArray(arguments, "ids", 50, item => item.ValueKind == JsonValueKind.String ? item.GetString() : null)
+            .OfType<string>()
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .Distinct(StringComparer.Ordinal)
             .ToArray();

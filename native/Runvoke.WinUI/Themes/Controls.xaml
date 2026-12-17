@@ -76,6 +76,42 @@
     <Setter Property="UseSystemFocusVisuals" Value="True" />
   </Style>
 
+  <Style x:Key="ChatButtonStyle" TargetType="Button" BasedOn="{StaticResource RunvokeGhostButtonStyle}">
+    <Setter Property="UseSystemFocusVisuals" Value="False"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid x:Name="HitArea" Background="Transparent">
+            <VisualStateManager.VisualStateGroups>
+              <VisualStateGroup x:Name="FocusStates">
+                <VisualState x:Name="Unfocused"/>
+                <VisualState x:Name="PointerFocused"/>
+                <VisualState x:Name="Focused">
+                  <VisualState.Setters>
+                    <Setter Target="Label.Foreground" Value="{ThemeResource RunvokeAccentStrongBrush}"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+              <VisualStateGroup x:Name="CommonStates">
+                <VisualState x:Name="Normal"/>
+                <VisualState x:Name="PointerOver"/>
+                <VisualState x:Name="Pressed"/>
+                <VisualState x:Name="Disabled">
+                  <VisualState.Setters><Setter Target="HitArea.Opacity" Value="0.48"/></VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+            <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
+            <ContentPresenter x:Name="Label" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+              Foreground="{TemplateBinding Foreground}" Padding="{TemplateBinding Padding}"
+              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style x:Key="RunvokeOutlineButtonStyle" TargetType="Button" BasedOn="{StaticResource RunvokeGhostButtonStyle}">
     <Setter Property="BorderBrush" Value="{ThemeResource RunvokeLineStrongBrush}" />
     <Setter Property="Background" Value="{ThemeResource RunvokeSurfaceBrush}" />

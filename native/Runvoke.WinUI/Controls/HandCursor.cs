@@ -14,6 +14,7 @@ public static class HandCursor
     private static readonly PropertyInfo? ProtectedCursorProperty = typeof(UIElement)
         .GetProperty("ProtectedCursor", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
     private static readonly InputCursor Hand = InputSystemCursor.Create(InputSystemCursorShape.Hand);
+    private static readonly InputCursor Arrow = InputSystemCursor.Create(InputSystemCursorShape.Arrow);
     private static readonly InputCursor ResizeHorizontal = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
 
     /// <summary>Splitter hot zones show the horizontal resize cursor.</summary>
@@ -32,7 +33,7 @@ public static class HandCursor
     public static void Apply(DependencyObject? root)
     {
         if (root is null or ScrollBar) return;
-        if ((root is ButtonBase || root is ListViewItem) && IsClickable(root)) SetHand(root);
+        if (root is ButtonBase or ListViewItem or MenuFlyoutItem && IsClickable(root)) SetHand(root);
         var count = VisualTreeHelper.GetChildrenCount(root);
         for (var i = 0; i < count; i++) Apply(VisualTreeHelper.GetChild(root, i));
     }
@@ -44,7 +45,7 @@ public static class HandCursor
         for (DependencyObject? element = source; element is not null; element = VisualTreeHelper.GetParent(element))
         {
             if (element is ScrollBar) return;
-            if (candidate is null && element is ButtonBase or ListViewItem) candidate = element;
+            if (candidate is null && element is ButtonBase or ListViewItem or MenuFlyoutItem) candidate = element;
         }
         if (candidate is not null && IsClickable(candidate)) SetHand(candidate);
     }
@@ -60,5 +61,12 @@ public static class HandCursor
         if (ProtectedCursorProperty is null) return;
         if (ProtectedCursorProperty.GetValue(element) is not null) return;
         ProtectedCursorProperty.SetValue(element, Hand);
+        if (element is Control control) control.IsEnabledChanged += EnabledChanged;
+    }
+
+    private static void EnabledChanged(object sender, DependencyPropertyChangedEventArgs args)
+    {
+        var control = (Control)sender;
+        ProtectedCursorProperty?.SetValue(control, IsClickable(control) ? Hand : Arrow);
     }
 }

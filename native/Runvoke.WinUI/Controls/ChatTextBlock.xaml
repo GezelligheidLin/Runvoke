@@ -1,0 +1,16 @@
+<UserControl x:Class="Runvoke.WinUI.Controls.ChatTextBlock"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <UserControl.Resources>
+    <Style x:Key="HeaderBackground" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource RunvokeSurfaceMutedBrush}"/>
+    </Style>
+    <Style x:Key="CellBackground" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource RunvokeSurfaceBrush}"/>
+    </Style>
+  </UserControl.Resources>
+  <Border x:Name="Frame">
+    <TextBlock x:Name="ContentText" FontSize="14" LineHeight="23" TextWrapping="Wrap"
+             IsTextSelectionEnabled="True" Foreground="{ThemeResource RunvokeInkBrush}"/>
+  </Border>
+</UserControl>

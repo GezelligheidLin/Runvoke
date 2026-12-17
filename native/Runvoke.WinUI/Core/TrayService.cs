@@ -9,30 +9,43 @@ public sealed class TrayService : IDisposable
     private const uint NifTip = 0x00000004;
     private const uint NimAdd = 0x00000000;
     private const uint NimDelete = 0x00000002;
+    private const uint WmNull = 0x0000;
     private const uint WmTray = 0x500;
     private const uint WmLButtonDblClk = 0x0203;
     private const uint WmRButtonUp = 0x0205;
+    private const uint WsPopup = 0x80000000;
     private const uint MenuShow = 1001;
     private const uint MenuStopAll = 1002;
     private const uint MenuExit = 1003;
+    private const string MessageWindowClass = "Runvoke.TrayMessageWindow";
     private bool _visible;
-    private readonly IntPtr _windowHandle;
+    private readonly IntPtr _messageWindow;
+    private readonly IntPtr _instance;
     private readonly Action _activate;
     private readonly Func<Task> _stopAll;
     private readonly Action _exit;
     private readonly WndProc _wndProc;
-    private IntPtr _originalWndProc;
     private IntPtr _icon;
 
-    public TrayService(IntPtr windowHandle, Action activate, Func<Task> stopAll, Action exit)
+    public TrayService(Action activate, Func<Task> stopAll, Action exit)
     {
-        _windowHandle = windowHandle;
         _activate = activate;
         _stopAll = stopAll;
         _exit = exit;
         _wndProc = WindowProc;
+        _instance = GetModuleHandle(null);
+        var windowClass = new WindowClassEx
+        {
+            CbSize = (uint)Marshal.SizeOf<WindowClassEx>(),
+            LpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+            HInstance = _instance,
+            LpszClassName = MessageWindowClass,
+        };
+        RegisterClassEx(ref windowClass);
+        // The tray icon and its popup menu are owned by a hidden top-level window so the
+        // mandatory SetForegroundWindow before TrackPopupMenu never activates the main window.
+        _messageWindow = CreateWindowEx(0, MessageWindowClass, string.Empty, WsPopup, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, _instance, IntPtr.Zero);
         _icon = LoadAppIcon();
-        _originalWndProc = SetWindowLongPtr(_windowHandle, -4, Marshal.GetFunctionPointerForDelegate(_wndProc));
     }
 
     private IntPtr LoadAppIcon()
@@ -54,7 +67,7 @@ public sealed class TrayService : IDisposable
     private NotifyIconData CreateData() => new()
     {
         CbSize = (uint)Marshal.SizeOf<NotifyIconData>(),
-        HWnd = _windowHandle,
+        HWnd = _messageWindow,
         Uid = 1,
         UFlags = NifMessage | NifIcon | NifTip,
         UCallbackMessage = WmTray,
@@ -74,7 +87,7 @@ public sealed class TrayService : IDisposable
             }
             catch (Exception error) { DiagnosticLog.Error("Tray.WndProc", error); }
         }
-        return CallWindowProc(_originalWndProc, hwnd, message, wParam, lParam);
+        return DefWindowProc(hwnd, message, wParam, lParam);
     }
 
     private void ShowMenu()
@@ -85,9 +98,10 @@ public sealed class TrayService : IDisposable
         AppendMenu(menu, 0, (UIntPtr)MenuStopAll, "停止全部任务");
         AppendMenu(menu, 0x00000800, UIntPtr.Zero, null);
         AppendMenu(menu, 0, (UIntPtr)MenuExit, "退出");
-        SetForegroundWindow(_windowHandle);
-        var command = TrackPopupMenu(menu, 0x0100, point.X, point.Y, 0, _windowHandle, IntPtr.Zero);
+        SetForegroundWindow(_messageWindow);
+        var command = TrackPopupMenu(menu, 0x0100, point.X, point.Y, 0, _messageWindow, IntPtr.Zero);
         DestroyMenu(menu);
+        PostMessage(_messageWindow, WmNull, IntPtr.Zero, IntPtr.Zero);
         if (command == MenuShow) _activate();
         else if (command == MenuStopAll) _ = DiagnosticLog.ObserveAsync(_stopAll(), "Tray.StopAll");
         else if (command == MenuExit) _exit();
@@ -101,10 +115,10 @@ public sealed class TrayService : IDisposable
             DestroyIcon(_icon);
             _icon = IntPtr.Zero;
         }
-        if (_originalWndProc != IntPtr.Zero)
+        if (_messageWindow != IntPtr.Zero)
         {
-            SetWindowLongPtr(_windowHandle, -4, _originalWndProc);
-            _originalWndProc = IntPtr.Zero;
+            DestroyWindow(_messageWindow);
+            UnregisterClass(MessageWindowClass, _instance);
         }
     }
 
@@ -116,14 +130,29 @@ public sealed class TrayService : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool DestroyMenu(IntPtr menu);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool AppendMenu(IntPtr menu, uint flags, UIntPtr id, string? text);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint TrackPopupMenu(IntPtr menu, uint flags, int x, int y, int reserved, IntPtr hwnd, IntPtr rect);
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
-    [DllImport("user32.dll")] private static extern IntPtr CallWindowProc(IntPtr previous, IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern ushort RegisterClassEx(ref WindowClassEx windowClass);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool UnregisterClass(string className, IntPtr instance);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateWindowEx(uint exStyle, string className, string windowName, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr DefWindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? moduleName);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)] private struct Point { public int X; public int Y; }
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct NotifyIconData
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WindowClassEx
+    {
+        public uint CbSize; public uint Style; public IntPtr LpfnWndProc; public int CbClsExtra; public int CbWndExtra;
+        public IntPtr HInstance; public IntPtr HIcon; public IntPtr HCursor; public IntPtr HbrBackground;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? LpszMenuName;
+        [MarshalAs(UnmanagedType.LPWStr)] public string LpszClassName;
+        public IntPtr HIconSm;
+    }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NotifyIconData
     {
         public uint CbSize; public IntPtr HWnd; public uint Uid; public uint UFlags; public uint UCallbackMessage; public IntPtr HIcon;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string SzTip;

@@ -59,6 +59,21 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private double _settingsResizeStartX;
     private bool _allowClose;
     private AppWindow? _mainAppWindow;
+    private CompanionWindow? _companionWindow;
+    private AiCatalog? _aiCatalog;
+    internal AiCatalog AiServices => _aiCatalog ??= new AiCatalog(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Runvoke", "ai-services.json"), new AiCredentials());
+    internal Dictionary<Guid, AiConversation> Conversations { get; } = [];
+    internal Dictionary<(Guid Service, string Folder), AiConversation> AgentConversations { get; } = [];
+    internal Guid ChatServiceId { get; set; }
+
+    internal void OpenAiSettings()
+    {
+        WorkspaceView.Visibility = Visibility.Collapsed;
+        SettingsView.Visibility = Visibility.Visible;
+        SettingsSectionList.SelectedItem = AiSettingsItem;
+        Activate();
+    }
     private bool _sizeInitialized;
     private bool _rebuildingSidebar;
     private volatile bool _suppressWorkspaceReload;
@@ -235,6 +250,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         Closed += async (_, _) => await _mcp.StopAsync();
         Closed += (_, _) => _notifications.Dispose();
         Closed += (_, _) => _tray?.Dispose();
+        Closed += (_, _) => _companionWindow?.Close();
         Closed += (_, _) =>
         {
             _gitStatusRequest++;
@@ -273,7 +289,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
                         area.X + Math.Max(0, (area.Width - width) / 2),
                         area.Y + Math.Max(0, (area.Height - height) / 2)));
                 }
-                var tray = _tray ??= new TrayService(handle, ActivateWindow, StopAllFromTrayAsync, ExitFromTray);
+                var tray = _tray ??= new TrayService(ActivateWindow, StopAllFromTrayAsync, ExitFromTray);
                 tray.SetVisible(_settings.MinimizeToTray);
                 EnsureNotificationWindow(handle);
             }
@@ -310,6 +326,29 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     public MainWindow ViewModel => this;
+
+    internal bool ReduceWindowMotion => _settings.ReduceMotion;
+
+    private void OpenCompanionWindow_Click(object sender, RoutedEventArgs args)
+    {
+        if (_mainAppWindow is null) return;
+        try
+        {
+            if (_companionWindow is null)
+            {
+                var window = new CompanionWindow(this, _mainAppWindow);
+                _companionWindow = window;
+                window.Closed += (_, _) => _companionWindow = null;
+                window.SetTheme(DropRoot.RequestedTheme);
+            }
+            _companionWindow.Show();
+        }
+        catch (Exception error)
+        {
+            DiagnosticLog.Error("CompanionWindow.Open", error);
+            ShowToast("无法打开子窗口", error: true);
+        }
+    }
 
     private void EnsureNotificationWindow(IntPtr ownerHandle)
     {
@@ -1046,15 +1085,17 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         DropRoot.RequestedTheme = theme;
         try { _notificationWindow?.SetTheme(theme); }
         catch (Exception error) { DiagnosticLog.Error("Notification.SetTheme", error); }
+        _companionWindow?.SetTheme(theme);
         ApplyTitleBarTheme(theme == ElementTheme.Dark);
         DiagnosticLog.Info("Theme.Applied", _settings.Theme);
     }
 
-    private void ApplyTitleBarTheme(bool dark)
+    private void ApplyTitleBarTheme(bool dark) => ApplyTitleBarTheme(_mainAppWindow, dark);
+
+    internal static void ApplyTitleBarTheme(AppWindow? appWindow, bool dark)
     {
-        if (_mainAppWindow is null) return;
-        var titleBar = _mainAppWindow.TitleBar;
-        if (!AppWindowTitleBar.IsCustomizationSupported()) return;
+        if (appWindow is null || !AppWindowTitleBar.IsCustomizationSupported()) return;
+        var titleBar = appWindow.TitleBar;
         static Windows.UI.Color C(byte r, byte g, byte b) => Microsoft.UI.ColorHelper.FromArgb(0xFF, r, g, b);
         var background = dark ? C(0x17, 0x1A, 0x18) : C(0xEF, 0xEB, 0xE4);
         var foreground = dark ? C(0xED, 0xF0, 0xEA) : C(0x30, 0x2D, 0x29);
@@ -1375,6 +1416,16 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         UpdatesSettingsPanel.Visibility = tag == "updates" ? Visibility.Visible : Visibility.Collapsed;
         ProjectSettingsPanel.Visibility = tag == "project-config" ? Visibility.Visible : Visibility.Collapsed;
         IntegrationSettingsPanel.Visibility = tag == "integration" ? Visibility.Visible : Visibility.Collapsed;
+        AiPanel.Visibility = tag == "ai" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "ai")
+        {
+            try
+            {
+                AiPanel.Initialize(AiServices);
+                AiPanel.OpenChatRequested = () => OpenCompanionWindow_Click(this, new RoutedEventArgs());
+            }
+            catch { ShowToast("AI 配置读取失败，请检查配置文件权限及格式。", true); }
+        }
         TestSettingsPanel.Visibility = tag == "test" ? Visibility.Visible : Visibility.Collapsed;
         SettingsScrollViewer.ChangeView(null, 0, null, true);
     }
@@ -3243,7 +3294,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         {
             var suppressed = _userStoppedRuns.Remove(status.RunId);
             var mainHandle = WindowNative.GetWindowHandle(this);
-            var backgrounded = !_windowActive || IsIconic(mainHandle) || !IsWindowVisible(mainHandle);
+            var appActive = _windowActive || _companionWindow?.IsActive == true;
+            var backgrounded = !appActive || IsIconic(mainHandle) || !IsWindowVisible(mainHandle);
             if (backgrounded && !suppressed)
             {
                 var projectName = Projects.FirstOrDefault(project => project.Id == status.ProjectId)?.Name ?? "项目";

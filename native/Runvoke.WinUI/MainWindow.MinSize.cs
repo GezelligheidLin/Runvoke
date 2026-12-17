@@ -9,6 +9,8 @@ namespace Runvoke.WinUI;
 public sealed partial class MainWindow
 {
     private const uint WmGetMinMaxInfo = 0x0024;
+    private const uint WmEnterSizeMove = 0x0231;
+    private const uint WmExitSizeMove = 0x0232;
     private const int MinWindowWidth = 840;
     private const int MinWindowHeight = 560;
     private static readonly UIntPtr MinSizeSubclassId = new(0x52564D53);
@@ -29,6 +31,9 @@ public sealed partial class MainWindow
 
     private IntPtr MinSizeSubclassProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
     {
+        if (message is WmEnterSizeMove or WmExitSizeMove)
+            _companionWindow?.SetMainInteraction(message == WmEnterSizeMove);
+
         if (message == WmGetMinMaxInfo && lParam != IntPtr.Zero)
         {
             var scale = GetWindowScale(hwnd);

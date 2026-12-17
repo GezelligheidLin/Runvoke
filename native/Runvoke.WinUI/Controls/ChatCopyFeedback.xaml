@@ -1,0 +1,11 @@
+<UserControl x:Class="Runvoke.WinUI.Controls.ChatCopyFeedback"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <StackPanel Orientation="Horizontal" Spacing="4">
+    <TextBlock x:Name="Error" Text="复制失败" FontSize="11" Foreground="{ThemeResource RunvokeDangerBrush}"
+               Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive"/>
+    <FontIcon x:Name="Original" Glyph="&#xE8C8;" FontSize="13"/>
+    <FontIcon x:Name="Done" Glyph="&#xE73E;" FontSize="13" Foreground="{ThemeResource RunvokeAccentStrongBrush}"
+              Visibility="Collapsed" AutomationProperties.Name="已复制"/>
+  </StackPanel>
+</UserControl>

@@ -1,0 +1,62 @@
+<UserControl x:Class="Runvoke.WinUI.Controls.ChatModelMenu"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <UserControl.Resources>
+    <Style x:Key="MenuSurface" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource RunvokeSurfaceBrush}"/>
+      <Setter Property="BorderBrush" Value="{ThemeResource RunvokeLineBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="7"/>
+    </Style>
+    <Style x:Key="ModelRow" TargetType="Button" BasedOn="{StaticResource ChatButtonStyle}">
+      <Setter Property="Foreground" Value="{ThemeResource RunvokeInkBrush}"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="9,6"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="MinHeight" Value="35"/>
+    </Style>
+    <Style x:Key="Level" TargetType="Button" BasedOn="{StaticResource ChatButtonStyle}">
+      <Setter Property="MinWidth" Value="32"/>
+      <Setter Property="Padding" Value="6,3"/>
+    </Style>
+    <Style x:Key="CurrentLevel" TargetType="Button" BasedOn="{StaticResource Level}">
+      <Setter Property="Foreground" Value="{ThemeResource RunvokeInkBrush}"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+    </Style>
+  </UserControl.Resources>
+  <Grid x:Name="Layout" KeyDown="Navigate" Background="Transparent">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Border x:Name="Menu" Grid.Column="1" Grid.Row="1" Width="280" Style="{StaticResource MenuSurface}" Padding="4" VerticalAlignment="Bottom">
+      <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" IsTabStop="False">
+          <StackPanel x:Name="Rows" Spacing="1"/>
+        </ScrollViewer>
+        <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource RunvokeLineBrush}" Margin="0,4,0,0" Padding="0,4,0,0">
+          <Button x:Name="Manage" Style="{StaticResource ModelRow}" Click="ManageClick">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <FontIcon Glyph="&#xE713;" FontSize="14"/>
+              <TextBlock Text="模型管理"/>
+            </StackPanel>
+          </Button>
+        </Border>
+      </Grid>
+    </Border>
+    <Border x:Name="Detail" Grid.Row="1" Margin="0,0,6,0" Style="{StaticResource MenuSurface}" Padding="12,11,12,10" VerticalAlignment="Top" Visibility="Collapsed">
+      <Border.RenderTransform><TranslateTransform x:Name="DetailOffset"/></Border.RenderTransform>
+      <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" IsTabStop="False">
+        <StackPanel>
+          <TextBlock x:Name="Title" FontSize="14" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeInkBrush}"/>
+          <TextBlock x:Name="Subtitle" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" Foreground="{ThemeResource RunvokeMutedBrush}"/>
+          <StackPanel x:Name="ThinkingSection" Margin="0,10,0,0" Visibility="Collapsed">
+            <Border Height="1" Background="{ThemeResource RunvokeLineBrush}"/>
+            <TextBlock Text="思考强度" Margin="0,8,0,4" FontSize="12" Foreground="{ThemeResource RunvokeMutedBrush}"/>
+            <StackPanel x:Name="Levels" Spacing="2"/>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+  </Grid>
+</UserControl>

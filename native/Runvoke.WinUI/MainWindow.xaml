@@ -273,6 +273,7 @@
               <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Ellipse Width="7" Height="7" Fill="{ThemeResource RunvokeAccentBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="应用将在系统托盘中保持运行" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" TextTrimming="CharacterEllipsis" Loaded="OverflowText_Loaded" SizeChanged="OverflowText_SizeChanged" />
@@ -298,6 +299,9 @@
               </Button.Flyout>
             </Button>
             <TextBlock Grid.Column="4" Text="{x:Bind ViewModel.AppVersionText, Mode=OneWay}" FontSize="10" FontFamily="{StaticResource RunvokeMonoFont}" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeSubtleBrush}" />
+            <Button Grid.Column="5" Style="{StaticResource RunvokeGhostButtonStyle}" Width="26" Height="26" MinHeight="26" Padding="0" CornerRadius="3" Click="OpenCompanionWindow_Click" ToolTipService.ToolTip="打开 AI 对话" AutomationProperties.Name="打开 AI 对话">
+              <FontIcon Glyph="&#xE8A7;" FontSize="12" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+            </Button>
           </Grid>
         </Grid>
 
@@ -745,7 +749,8 @@
               <ListViewItem Content="03   应用更新" Tag="updates" />
               <ListViewItem Content="04   项目配置" Tag="project-config" />
               <ListViewItem Content="05   本地 MCP" Tag="integration" />
-              <ListViewItem x:Name="TestSettingsItem" Content="06   测试" Tag="test" Visibility="Collapsed" />
+              <ListViewItem x:Name="AiSettingsItem" Content="06   AI 服务" Tag="ai" />
+              <ListViewItem x:Name="TestSettingsItem" Content="07   测试" Tag="test" Visibility="Collapsed" />
             </ListView>
             <Grid Grid.Row="2" Padding="10,16,10,0" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,1,0,0">
               <TextBlock Text="Runvoke" FontSize="10" Foreground="{ThemeResource RunvokeSubtleBrush}" />
@@ -1111,6 +1116,7 @@
                 </StackPanel>
               </StackPanel>
 
+              <controls:AiSettings x:Name="AiPanel" Visibility="Collapsed" />
               <StackPanel x:Name="TestSettingsPanel" Visibility="Collapsed">
                 <Grid Style="{StaticResource RunvokeSettingRowStyle}">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>

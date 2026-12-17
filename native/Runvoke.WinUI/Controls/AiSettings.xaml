@@ -1,0 +1,33 @@
+<UserControl x:Class="Runvoke.WinUI.Controls.AiSettings" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <StackPanel Spacing="12" Padding="3,16">
+    <TextBlock Text="AI 服务" Style="{StaticResource RunvokeSettingTitleStyle}"/>
+    <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <ComboBox x:Name="Profiles" HorizontalAlignment="Stretch" PlaceholderText="选择服务" AutomationProperties.Name="已配置服务" SelectionChanged="ProfileChanged"/>
+      <Button Grid.Column="1" Content="新增服务" Click="AddService"/>
+    </Grid>
+    <TextBox x:Name="ServiceName" Header="服务名称"/>
+    <TextBox x:Name="Endpoint" Header="Base URL" PlaceholderText="https://api.example.com/v1" TextChanged="AddressChanged"/>
+    <PasswordBox x:Name="Secret" Header="API Key" PasswordRevealMode="Hidden"/>
+    <ComboBox x:Name="Protocol" Header="请求类型" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="ProtocolChanged"><x:String>OpenAI Compatible（Chat Completions）</x:String><x:String>OpenAI Responses</x:String><x:String>Anthropic Messages</x:String></ComboBox>
+    <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <TextBox x:Name="ModelId" Header="手动添加模型 ID" PlaceholderText="例如 gpt-6"/>
+      <Button Grid.Column="1" Content="添加模型" VerticalAlignment="Bottom" Click="AddModel"/>
+      <Button Grid.Column="2" x:Name="RemoveModelButton" Content="移除手动模型" VerticalAlignment="Bottom" Click="RemoveModel"/>
+    </Grid>
+    <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="保存服务" Style="{StaticResource RunvokePrimaryButtonStyle}" Click="SaveService"/><Button x:Name="DeleteButton" Content="删除服务" Click="DeleteService"/></StackPanel>
+    <Border Height="1" Background="{ThemeResource RunvokeLineBrush}"/>
+    <ComboBox x:Name="TestModel" Header="已保存的模型" HorizontalAlignment="Stretch" PlaceholderText="选择要测试的模型"/>
+    <StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="RefreshButton" Content="刷新模型" Click="RefreshModels"/><Button x:Name="TestButton" Content="测试对话" Click="TestChat"/></StackPanel>
+    <TextBlock x:Name="Feedback" TextWrapping="Wrap" Foreground="{ThemeResource RunvokeMutedBrush}" AutomationProperties.LiveSetting="Polite"/>
+    <Border Height="1" Background="{ThemeResource RunvokeLineBrush}"/>
+    <TextBlock Text="模型思考强度" Style="{StaticResource RunvokeSettingTitleStyle}"/>
+    <ComboBox x:Name="ThinkingModel" Header="选择模型" HorizontalAlignment="Stretch" PlaceholderText="选择要配置的模型" SelectionChanged="ThinkingModelChanged"/>
+    <CheckBox x:Name="EnableThinking" Content="此模型启用思考强度选择" Click="EnableThinking_Click"/>
+    <TextBox x:Name="ThinkingParameter" Header="请求字段路径" PlaceholderText="reasoning_effort" />
+    <TextBox x:Name="ThinkingOptions" Header="选项（显示名=请求值，每行一项）" PlaceholderText="低=low&#10;中=medium&#10;高=high" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" MaxHeight="144"/>
+    <TextBox x:Name="ThinkingAdditional" Header="附加请求字段（字段路径=JSON 值）" PlaceholderText="thinking.type=&quot;adaptive&quot;&#10;thinking.budget_tokens=8192" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="52" MaxHeight="108"/>
+    <TextBlock Text="不同接口或服务商支持的字段与值可能不同，可按模型文档修改。先保存服务和模型，再保存此项设置。" Style="{StaticResource RunvokeSettingNoteStyle}" TextWrapping="Wrap"/>
+    <Button x:Name="SaveThinkingButton" Content="保存模型思考设置" Click="SaveThinking"/>
+    <Button Content="打开 AI 对话" Click="OpenChat"/>
+  </StackPanel>
+</UserControl>

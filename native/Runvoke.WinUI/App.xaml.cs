@@ -25,7 +25,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        _instanceMutex = new Mutex(true, "Local\\Runvoke.SingleInstance", out var createdNew);
+        _instanceMutex = new Mutex(true, InstanceName(), out var createdNew);
         if (!createdNew)
         {
             ActivateExistingWindow();
@@ -44,6 +44,15 @@ public partial class App : Application
             Core.DiagnosticLog.Fatal("App.OnLaunched", error);
             throw;
         }
+    }
+
+    private static string InstanceName()
+    {
+        var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
+        if (!Path.GetFileName(directory).Contains("Preview", StringComparison.OrdinalIgnoreCase))
+            return "Local\\Runvoke.SingleInstance";
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(directory)))[..16];
+        return "Local\\Runvoke.Preview." + hash;
     }
 
     private static void ActivateExistingWindow()

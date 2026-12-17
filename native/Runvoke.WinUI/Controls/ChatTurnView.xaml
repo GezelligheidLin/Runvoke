@@ -1,0 +1,51 @@
+<UserControl x:Class="Runvoke.WinUI.Controls.ChatTurnView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="using:Runvoke.WinUI.Controls">
+  <StackPanel Spacing="15">
+    <StackPanel x:Name="UserSection" HorizontalAlignment="Right" Margin="24,0,0,0" Background="Transparent"
+                PointerEntered="ShowQuestionActions" PointerExited="HideQuestionActions">
+      <Border x:Name="Bubble" Background="{ThemeResource RunvokeSurfaceMutedBrush}" CornerRadius="16" Padding="12,7">
+        <TextBlock x:Name="Question" Foreground="{ThemeResource RunvokeInkBrush}" FontSize="14" LineHeight="22" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+      </Border>
+      <StackPanel x:Name="QuestionActions" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right" Margin="0,2,0,0" Visibility="Collapsed">
+        <Button x:Name="QuestionCopy" Click="CopyQuestion" Style="{StaticResource ChatButtonStyle}" MinWidth="0" MinHeight="24" Padding="4,2" ToolTipService.ToolTip="复制消息" AutomationProperties.Name="复制消息"><controls:ChatCopyFeedback x:Name="QuestionFeedback"/></Button>
+        <Button x:Name="QuestionEdit" Click="EditQuestionClick" Style="{StaticResource ChatButtonStyle}" MinWidth="0" MinHeight="24" Padding="4,2" ToolTipService.ToolTip="编辑消息" AutomationProperties.Name="编辑消息"><FontIcon Glyph="&#xE70F;" FontSize="13"/></Button>
+      </StackPanel>
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <StackPanel x:Name="Reply" Spacing="9"/>
+      <TextBlock x:Name="Status" Foreground="{ThemeResource RunvokeMutedBrush}" TextWrapping="Wrap" FontSize="12" Visibility="Collapsed"/>
+      <StackPanel Orientation="Horizontal" Spacing="4">
+        <Button x:Name="Copy" Click="CopyAnswer" Style="{StaticResource ChatButtonStyle}" MinWidth="0" MinHeight="24" Padding="4,2" ToolTipService.ToolTip="复制回复" AutomationProperties.Name="复制回复"><controls:ChatCopyFeedback x:Name="Feedback"/></Button>
+        <Button x:Name="Retry" Click="RetryAnswer" Content="重试" Style="{StaticResource ChatButtonStyle}" MinWidth="0" MinHeight="24" Padding="4,2" Visibility="Collapsed"/>
+        <Border x:Name="TimeTarget" Background="Transparent" Padding="3,4" VerticalAlignment="Center" ToolTipService.Placement="Top">
+          <ToolTipService.ToolTip>
+            <ToolTip Placement="Top" Opened="ShowExecution" Padding="12,10" CornerRadius="10"
+                     Background="{ThemeResource RunvokeSurfaceBrush}" BorderBrush="{ThemeResource RunvokeLineBrush}"
+                     Foreground="{ThemeResource RunvokeInkBrush}">
+              <StackPanel Width="206" Spacing="8">
+                <TextBlock x:Name="ExecutionModel" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap"/>
+                <Border Height="1" Background="{ThemeResource RunvokeLineBrush}"/>
+                <Grid>
+                  <TextBlock Text="状态" Foreground="{ThemeResource RunvokeMutedBrush}" FontSize="12" VerticalAlignment="Center"/>
+                  <Border x:Name="SuccessBadge" HorizontalAlignment="Right" Background="{ThemeResource RunvokeAccentSoftBrush}" Padding="7,2" CornerRadius="8">
+                    <TextBlock Text="成功" Foreground="{ThemeResource RunvokeAccentStrongBrush}" FontSize="12"/>
+                  </Border>
+                  <TextBlock x:Name="OtherOutcome" HorizontalAlignment="Right" FontSize="12" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid>
+                  <TextBlock x:Name="ElapsedLabel" FontSize="12" Foreground="{ThemeResource RunvokeMutedBrush}"/>
+                  <TextBlock x:Name="ElapsedValue" FontSize="12" HorizontalAlignment="Right"/>
+                </Grid>
+                <Grid>
+                  <TextBlock x:Name="CallsLabel" FontSize="12" Foreground="{ThemeResource RunvokeMutedBrush}"/>
+                  <TextBlock x:Name="CallsValue" FontSize="12" HorizontalAlignment="Right"/>
+                </Grid>
+                <TextBlock x:Name="ScopeLabel" TextWrapping="Wrap" FontSize="11" Foreground="{ThemeResource RunvokeMutedBrush}"/>
+              </StackPanel>
+            </ToolTip>
+          </ToolTipService.ToolTip>
+          <TextBlock x:Name="TimeLabel" FontSize="11" Foreground="{ThemeResource RunvokeMutedBrush}"/>
+        </Border>
+      </StackPanel>
+    </StackPanel>
+  </StackPanel>
+</UserControl>
