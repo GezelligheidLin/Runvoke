@@ -40,7 +40,8 @@ public sealed partial class CompanionWindow
         {
             if (!File.Exists(AiOpenCode.Executable))
             {
-                if (!await Confirm("安装项目工具", $"从 npm 下载 OpenCode {AiOpenCode.Version}（Windows x64），校验后保存到本机 Runvoke 工具目录。", "安装")) return;
+                if (!File.Exists(AiOpenCode.BundledExecutable) &&
+                    !await Confirm("安装项目工具", $"从 npm registry 下载 OpenCode {AiOpenCode.Version}（Windows x64），校验后保存到本机 Runvoke 工具目录。", "安装")) return;
                 Actions.IsEnabled = false;
                 await AiOpenCode.Install();
                 if (_closed || Session.Busy) return;

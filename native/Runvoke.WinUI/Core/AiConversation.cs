@@ -10,6 +10,25 @@ internal sealed class AiReplyPart(AiStreamUpdate update)
     public string Result { get; set; } = string.Empty;
     public AiPartState State { get; set; } = AiPartState.Working;
     public int Version { get; set; }
+    internal const int ToolTimingThresholdSeconds = 5;
+    public long? ToolStartedAt { get; set; }
+    public string? ToolTimingKey { get; set; }
+    public bool ToolTimingExcluded { get; set; }
+    private string? _toolCompletionHint;
+    public string? ToolCompletionHint
+    {
+        get => State == AiPartState.Working ? _toolCompletionHint : null;
+        set => _toolCompletionHint = value;
+    }
+
+    internal static string FormatToolCompletionHint(TimeSpan remaining)
+    {
+        if (remaining <= TimeSpan.Zero) return "完成时间待定";
+        var seconds = (int)Math.Ceiling(remaining.TotalSeconds);
+        var minutes = seconds / 60;
+        var duration = minutes > 0 ? $"{minutes} 分 {seconds % 60} 秒" : $"{seconds} 秒";
+        return $"预计约 {duration}后完成";
+    }
 }
 
 internal enum ReplyOutcome { Running, Success, Stopped, Incomplete, Failed }
@@ -29,12 +48,12 @@ internal sealed class ChatTurn(string question, string model)
     public string Scope { get; set; } = string.Empty;
 
     /// <summary>Keeps stream order and reconciles final snapshots without duplicating deltas.</summary>
-    public void Apply(AiStreamUpdate update)
+    public AiReplyPart? Apply(AiStreamUpdate update)
     {
         var part = Parts.FirstOrDefault(item => item.Id == update.Id && item.Kind == update.Kind);
         if (part is null)
         {
-            if (update.Kind != AiPartKind.Tool && update.Text.Length == 0) return;
+            if (update.Kind != AiPartKind.Tool && update.Text.Length == 0) return null;
             if (Parts.Count >= 512) throw new AiException("回复的内容分段过多。");
             part = new(update);
             Parts.Add(part);
@@ -63,6 +82,7 @@ internal sealed class ChatTurn(string question, string model)
                 foreach (var text in Parts.Where(item => item.Kind == AiPartKind.Text)) Answer.Append(text.Text);
             }
         }
+        return part;
     }
 
     public void FinishParts(bool success)
@@ -118,21 +138,77 @@ internal sealed class AiConversation
             }
             history.Add(new("user", turn.Question));
             var lastUpdate = Stopwatch.StartNew();
+            void RefreshStream()
+            {
+                if (lastUpdate.ElapsedMilliseconds >= 40) { changed(); lastUpdate.Restart(); }
+            }
             void Receive(AiStreamUpdate part)
             {
                 cancel.Token.ThrowIfCancellationRequested();
                 turn.Apply(part);
-                if (lastUpdate.ElapsedMilliseconds >= 40) { changed(); lastUpdate.Restart(); }
+                RefreshStream();
             }
             if (agent != null)
             {
                 turn.Status = agent.Access == AgentAccess.Full ? "正在打开项目…" : "正在准备项目副本…";
                 changed();
-                turn.Scope = await AiOpenCode.Run(service, model, catalog.Key(service), history, agent, part =>
+                var key = catalog.Key(service);
+                using var timing = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
+                var timingToken = timing.Token;
+                string? workingDirectory = null;
+                int? snapshotFileCount = null;
+                try
                 {
-                    turn.Status = "正在处理…";
-                    Receive(part);
-                }, cancel.Token, turn.Execution, thinking, thinkingValue);
+                    turn.Scope = await AiOpenCode.Run(service, model, key, history, agent, update =>
+                    {
+                        turn.Status = "正在处理…";
+                        if (update.Kind != AiPartKind.Tool || !update.Id.StartsWith("acp-tool-", StringComparison.Ordinal))
+                        {
+                            Receive(update);
+                            return;
+                        }
+                        cancel.Token.ThrowIfCancellationRequested();
+                        var part = turn.Apply(update)!;
+                        if (update.ToolNeedsApproval)
+                        {
+                            part.ToolTimingExcluded = true;
+                            part.ToolTimingKey = null;
+                            part.ToolCompletionHint = null;
+                        }
+                        var started = part.ToolStartedAt == null && update.ToolStarted && part.State == AiPartState.Working;
+                        if (started) part.ToolStartedAt = Stopwatch.GetTimestamp();
+                        if (part.ToolStartedAt is not { } start)
+                        {
+                            RefreshStream();
+                            return;
+                        }
+                        if (!part.ToolTimingExcluded && workingDirectory != null && part.Name.Length > 0 &&
+                            (update.Snapshot || update.Name != null || started))
+                            part.ToolTimingKey = AiToolTimings.QueryKey(agent.Directory, workingDirectory, agent.Access,
+                                snapshotFileCount, part.Name, part.Text.ToString());
+                        if (part.State != AiPartState.Working)
+                        {
+                            part.ToolStartedAt = null;
+                            var duration = Stopwatch.GetElapsedTime(start);
+                            if (part.State == AiPartState.Complete && part.ToolTimingKey is { } timingKey)
+                                catalog.ToolTimings.Record(timingKey, duration);
+                            if (duration.TotalSeconds >= AiReplyPart.ToolTimingThresholdSeconds)
+                            {
+                                changed();
+                                lastUpdate.Restart();
+                                return;
+                            }
+                        }
+                        else if (started)
+                            _ = ObserveToolTimingAsync(part, start, catalog.ToolTimings, changed, timingToken);
+                        RefreshStream();
+                    }, cancel.Token, turn.Execution, thinking, thinkingValue, (directory, count) =>
+                    {
+                        workingDirectory = directory;
+                        snapshotFileCount = count;
+                    });
+                }
+                finally { timing.Cancel(); }
                 turn.Status = string.Empty;
             }
             else
@@ -161,5 +237,27 @@ internal sealed class AiConversation
             _request = null;
             changed();
         }
+    }
+
+    private static async Task ObserveToolTimingAsync(AiReplyPart part, long start,
+        AiToolTimings timings, Action changed, CancellationToken token)
+    {
+        try
+        {
+            var threshold = TimeSpan.FromSeconds(AiReplyPart.ToolTimingThresholdSeconds);
+            await Task.Delay(threshold, token);
+            while (part.State == AiPartState.Working && !token.IsCancellationRequested)
+            {
+                var remaining = part.ToolTimingKey is { } key ? timings.Remaining(key, Stopwatch.GetElapsedTime(start)) : null;
+                var hint = AiReplyPart.FormatToolCompletionHint(remaining ?? TimeSpan.Zero);
+                if (part.ToolCompletionHint != hint)
+                {
+                    part.ToolCompletionHint = hint;
+                    changed();
+                }
+                await Task.Delay(TimeSpan.FromSeconds(1), token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 }

@@ -86,6 +86,9 @@ internal sealed partial class WindowDocking : IDisposable
 
     internal void SetTheme(bool dark) => MainWindow.ApplyTitleBarTheme(_window, dark);
 
+    internal bool ThemeOriginAtLeft => _docked != Side.Left;
+    internal AppWindow AppWindow => _window;
+
     internal void SetMainInteraction(bool interacting) => _mainInteracting = interacting;
 
     public void Dispose()

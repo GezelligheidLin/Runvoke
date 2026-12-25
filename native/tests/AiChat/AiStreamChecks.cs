@@ -75,5 +75,18 @@ internal static class AiStreamChecks
         var hidden = Decode(AiProtocol.Anthropic,
             """{"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"opaque-hidden"}}""");
         Check(!hidden.Parts.Single().Text.ToString().Contains("opaque-hidden"), "redacted thinking displays only an availability notice");
+        Check(AiReplyPart.FormatToolCompletionHint(TimeSpan.FromSeconds(79.5)) == "预计约 1 分 20 秒后完成" &&
+            AiReplyPart.FormatToolCompletionHint(TimeSpan.FromSeconds(8)) == "预计约 8 秒后完成" &&
+            AiReplyPart.FormatToolCompletionHint(TimeSpan.FromMilliseconds(1)) == "预计约 1 秒后完成" &&
+            AiReplyPart.FormatToolCompletionHint(TimeSpan.Zero) == "完成时间待定",
+            "remaining time displays minutes and seconds and returns to unknown when the estimate expires");
+        var runningTool = new AiReplyPart(new(AiPartKind.Tool, "tool", ServerTool: true))
+        { ToolCompletionHint = "预计约 8 秒后完成" };
+        Check(runningTool.ToolCompletionHint != null, "running tool displays the completion estimate");
+        foreach (var state in new[] { AiPartState.Complete, AiPartState.Failed, AiPartState.Interrupted })
+        {
+            runningTool.State = state;
+            Check(runningTool.ToolCompletionHint == null, $"the completion estimate disappears when the tool is {state}");
+        }
     }
 }

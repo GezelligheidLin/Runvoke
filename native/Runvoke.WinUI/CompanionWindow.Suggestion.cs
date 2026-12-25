@@ -69,17 +69,10 @@ public sealed partial class CompanionWindow
             if (BuildSuggestionContext() is not { } history) return;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
             deadline.CancelAfter(TimeSpan.FromSeconds(20));
-            var text = new StringBuilder();
-            // No thinking settings are passed: the hint must stay cheap and fast.
-            await foreach (var part in _api.Stream(profile, _catalog.Key(profile), model, history, deadline.Token,
-                instructions: SuggestionInstructions()))
-            {
-                if (part.Kind != AiPartKind.Text) continue;
-                text.Append(part.Text);
-                if (text.Length >= 2000) break;
-            }
+            var text = await _api.ReadTextAsync(profile, _catalog.Key(profile), model, history,
+                SuggestionInstructions(), 2000, deadline.Token);
             if (_closed || cancel.IsCancellationRequested || !ReferenceEquals(cancel, _suggestionWork)) return;
-            _suggestion = SanitizeSuggestion(text.ToString());
+            _suggestion = SanitizeSuggestion(text);
             UpdatePlaceholder();
         }
         catch

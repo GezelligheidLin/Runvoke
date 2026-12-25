@@ -94,6 +94,9 @@ public sealed partial class ChatModelMenu : UserControl
             }
         }
         // Reserve the preview area so changing the hovered model never moves the list.
+        var hasModels = _models.Count > 0;
+        ManageSeparator.BorderThickness = hasModels ? new Thickness(0, 1, 0, 0) : new Thickness(0);
+        ManageSeparator.Margin = hasModels ? new Thickness(0, 4, 0, 0) : new Thickness(0);
         Layout.Width = _models.Count > 0 ? 590 : 280;
         Layout.Height = Math.Clamp(56 + 36 * _models.Count + 7 * (catalog.Services.Count - 1), previewHeight, 410);
         Scroll.ChangeView(null, 0, null, true);

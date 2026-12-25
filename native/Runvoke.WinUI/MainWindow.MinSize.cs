@@ -24,8 +24,8 @@ public sealed partial class MainWindow
         SetWindowSubclass(handle, _minSizeSubclassProc, MinSizeSubclassId, UIntPtr.Zero);
         Closed += (_, _) =>
         {
-            if (_minSizeSubclassProc is null) return;
-            RemoveWindowSubclass(handle, _minSizeSubclassProc, MinSizeSubclassId);
+            if (_minSizeSubclassProc is not null)
+                RemoveWindowSubclass(handle, _minSizeSubclassProc, MinSizeSubclassId);
         };
     }
 

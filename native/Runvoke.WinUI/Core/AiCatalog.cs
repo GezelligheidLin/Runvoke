@@ -31,11 +31,13 @@ internal sealed class AiCatalog
     public IReadOnlyList<AiService> Services => _data.Services;
     public Guid? SelectedService => _data.SelectedService;
     public string? SelectedModel => _data.SelectedModel;
+    internal AiToolTimings ToolTimings { get; }
 
     public AiCatalog(string path, IAiCredentials keys)
     {
         _path = path;
         _keys = keys;
+        ToolTimings = new(Path.ChangeExtension(path, ".tool-times.json"));
         _data = File.Exists(path) ? JsonSerializer.Deserialize<AiConfiguration>(File.ReadAllText(path)) ?? throw new InvalidDataException() : new([]);
         if (_data.Services == null || _data.Services.Any(s => s == null || s.Manual == null || s.Discovered == null || !Enum.IsDefined(s.Protocol) || Normalize(s.BaseUrl) != s.BaseUrl)) throw new InvalidDataException();
     }

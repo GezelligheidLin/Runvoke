@@ -315,7 +315,13 @@ public sealed partial class NotificationWindow : Window
     {
         var hwnd = WindowNative.GetWindowHandle(this);
         NativeWindowStyles.MakeNotificationWindow(hwnd);
-        if (!_windowShown || !GetAppWindow(hwnd).IsVisible) GetAppWindow(hwnd).Show();
+        if (!_windowShown || !GetAppWindow(hwnd).IsVisible)
+        {
+            // Position before showing: the WinUI default placement (centered, 1280x745)
+            // otherwise flashes on screen for a frame before the canvas moves to its corner.
+            PlaceWindow();
+            if (!GetAppWindow(hwnd).IsVisible) GetAppWindow(hwnd).Show();
+        }
         _windowShown = true;
         DiagnosticLog.Info("Notification.Show", $"position={_position}; cards={_cards.Count}; stacking={_stacking}");
         PlaceWindow();

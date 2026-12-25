@@ -55,6 +55,19 @@ internal sealed class AiTransport
         return models.Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
+    internal async Task<string> ReadTextAsync(AiService profile, string key, string model, IReadOnlyList<AiMessage> messages,
+        string instructions, int maxLength, CancellationToken token)
+    {
+        var reply = new ChatTurn(string.Empty, model);
+        await foreach (var update in Stream(profile, key, model, messages, token, instructions: instructions).ConfigureAwait(false))
+        {
+            if (update.Kind != AiPartKind.Text) continue;
+            reply.Apply(update);
+            if (reply.Answer.Length >= maxLength) break;
+        }
+        return reply.Answer.ToString();
+    }
+
     public async IAsyncEnumerable<AiStreamUpdate> Stream(
         AiService profile,
         string key,

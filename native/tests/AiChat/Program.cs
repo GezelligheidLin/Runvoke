@@ -4,6 +4,8 @@ using System.Text.Json.Nodes;
 
 static void Check(bool ok, string label) { if (!ok) throw new Exception(label); Console.WriteLine(label); }
 AiStreamChecks.Run();
+Check(!AiOpenCode.IsUsableToolTitle("unknown") && !AiOpenCode.IsUsableToolTitle(" UNKNOWN ") &&
+    !AiOpenCode.IsUsableToolTitle(null) && AiOpenCode.IsUsableToolTitle("read"), "ACP unknown tool titles are ignored");
 AiAgentChecks.Workspace();
 if (args.Contains("--large-workspace")) AiAgentChecks.LargeWorkspace();
 static IEnumerable<string> Visible(string text, bool streaming) =>
@@ -83,6 +85,28 @@ async Task Serve(Func<HttpListenerRequest,string> body, string contentType, int 
 }
 try
 {
+    var timingPath = Path.Combine(directory.FullName, "timings.json");
+    string SearchKey(string project, string pattern, AgentAccess access = AgentAccess.Full) =>
+        AiToolTimings.QueryKey(project, project, access, null, "glob", JsonSerializer.Serialize(new { pattern }))!;
+    var timings = new AiToolTimings(timingPath);
+    var glob = SearchKey(directory.FullName, "**/*windows*/**");
+    var otherGlob = SearchKey(directory.FullName, "*.cs");
+    var elapsed = TimeSpan.FromSeconds(5);
+    timings.Record(glob, TimeSpan.FromSeconds(9));
+    timings.Record(glob, TimeSpan.FromSeconds(10));
+    Check(timings.Remaining(glob, elapsed) == null, "the local estimate waits for three comparable samples");
+    timings.Record(glob, TimeSpan.FromSeconds(11));
+    var reopenedTimings = new AiToolTimings(timingPath);
+    Check(reopenedTimings.Remaining(glob, elapsed) == TimeSpan.FromSeconds(5) &&
+        reopenedTimings.Remaining(otherGlob, elapsed) == null &&
+        reopenedTimings.Remaining(SearchKey(directory.FullName, "**/*windows*/**", AgentAccess.Review), elapsed) == null &&
+        reopenedTimings.Remaining(SearchKey(Path.Combine(directory.FullName, "other"), "**/*windows*/**"), elapsed) == null &&
+        reopenedTimings.Remaining(glob, TimeSpan.FromSeconds(9)) == null,
+        "local history persists, isolates projects, access and search patterns, and drops stale estimates");
+    timings.Record(glob, TimeSpan.FromSeconds(45));
+    Check(timings.Remaining(glob, elapsed) == null && !File.ReadAllText(timingPath).Contains("windows"),
+        "unstable durations stay unknown and the local history stores no raw search pattern");
+    File.Delete(timingPath);
     foreach (var protocol in Enum.GetValues<AiProtocol>())
     {
         var key = "test-only-" + Guid.NewGuid().ToString("N");
@@ -141,6 +165,22 @@ try
         }
         await Send(false,1,true); Check(chat.Turns.Single().Answer.ToString()=="hello" && chat.Turns[0].Complete,"stream completed without disabled thinking parameters");
         Check(chat.Turns[0].Parts.First().Kind == AiPartKind.Thinking && chat.Turns[0].Parts.First().Text.ToString() == "检查测试。", "SSE thinking reaches the conversation timeline");
+        if (protocol == AiProtocol.Responses)
+        {
+            const string suggestion = "src-tauri 里具体有哪些模块？";
+            var suggestionResponse = Serve(_ => string.Concat(new[]
+            {
+                reasoning,
+                """{"type":"response.output_text.delta","item_id":"msg_hint","content_index":0,"delta":"src-tauri 里"}""",
+                """{"type":"response.output_text.delta","item_id":"msg_hint","content_index":0,"delta":"有哪些模块?"}""",
+                """{"type":"response.output_text.done","item_id":"msg_hint","content_index":0,"text":"src-tauri 里具体有哪些模块？"}""",
+                """{"type":"response.output_item.done","item":{"id":"msg_hint","type":"message","content":[{"type":"output_text","text":"src-tauri 里具体有哪些模块？"}]}}""",
+                """{"type":"response.completed","response":{"output":[{"id":"msg_hint","type":"message","content":[{"type":"output_text","text":"src-tauri 里具体有哪些模块？"}]}]}}""",
+            }.Select(json => $"data: {json}\n\n")), "text/event-stream");
+            var text = await api.ReadTextAsync(p, key, "manual", [new("user", "下一条输入建议")], "只输出建议。", 2000, default);
+            await suggestionResponse;
+            Check(text == suggestion, "Responses suggestion uses the final text once and excludes thinking");
+        }
         thinking = thinking with { Enabled = true };
         catalog.SaveThinking(p,"manual",thinking);
         p = catalog.Save(p.Id,p.Name,root,protocol,"",["manual"]);

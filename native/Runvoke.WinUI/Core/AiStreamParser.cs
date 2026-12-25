@@ -4,7 +4,8 @@ internal enum AiPartKind { Text, Thinking, Tool }
 internal enum AiPartState { Working, Complete, Requested, Failed, Interrupted }
 
 internal sealed record AiStreamUpdate(AiPartKind Kind, string Id, string Text = "", string? Name = null,
-    AiPartState? State = null, bool Snapshot = false, bool ServerTool = false, string? Result = null);
+    AiPartState? State = null, bool Snapshot = false, bool ServerTool = false, string? Result = null,
+    bool ToolStarted = false, bool ToolNeedsApproval = false);
 
 /// <summary>Normalizes public streaming content; opaque reasoning signatures are deliberately ignored.</summary>
 internal sealed class AiStreamParser(AiProtocol protocol)

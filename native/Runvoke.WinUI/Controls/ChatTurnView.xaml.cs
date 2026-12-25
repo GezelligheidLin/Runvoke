@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Animation;
 using Runvoke.WinUI.Core;
 
 namespace Runvoke.WinUI.Controls;
@@ -13,7 +14,9 @@ public sealed partial class ChatTurnView : UserControl
     private readonly Action<ChatTurn> _edit;
     private readonly List<AiReplyPart> _rendered = [];
     private readonly Dictionary<AiReplyPart, ChatStreamText> _text = [];
+    private readonly ScalarTransition _questionActionsFade = new() { Duration = TimeSpan.FromMilliseconds(160) };
     private bool _generating;
+    private bool _questionHovered;
 
     internal ChatTurnView(ChatTurn turn, Func<Task> retry, Func<bool> reduceMotion, Action<ChatTurn> edit)
     {
@@ -102,9 +105,27 @@ public sealed partial class ChatTurnView : UserControl
         elapsed.TotalMinutes >= 1 ? $"{elapsed.Minutes} 分 {elapsed.Seconds} 秒" :
         $"{elapsed.TotalSeconds:0.#} 秒";
 
-    private void ShowQuestionActions(object sender, PointerRoutedEventArgs args) => QuestionActions.Visibility = Visibility.Visible;
+    private void ShowQuestionActions(object sender, PointerRoutedEventArgs args)
+    {
+        _questionHovered = true;
+        UpdateQuestionActions();
+    }
 
-    private void HideQuestionActions(object sender, PointerRoutedEventArgs args) => QuestionActions.Visibility = Visibility.Collapsed;
+    private void HideQuestionActions(object sender, PointerRoutedEventArgs args)
+    {
+        _questionHovered = false;
+        UpdateQuestionActions();
+    }
+
+    private void QuestionActionFocusChanged(object sender, RoutedEventArgs args) => UpdateQuestionActions();
+
+    private void UpdateQuestionActions()
+    {
+        var visible = _questionHovered || QuestionCopy.FocusState == FocusState.Keyboard || QuestionEdit.FocusState == FocusState.Keyboard;
+        QuestionActions.OpacityTransition = _reduceMotion() ? null : _questionActionsFade;
+        QuestionActions.Opacity = visible ? 1 : 0;
+        QuestionActions.IsHitTestVisible = visible;
+    }
 
     private async void CopyQuestion(object sender, RoutedEventArgs args) => await QuestionFeedback.CopyAsync(_turn.Question);
 

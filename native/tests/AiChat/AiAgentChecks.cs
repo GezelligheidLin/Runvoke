@@ -104,6 +104,7 @@ internal static class AiAgentChecks
         var verdict = "SAFE";
         var thinkingSent = false;
         const string command = "Write-Output 'terminal-fixture'";
+        var slowCommand = string.Empty;
         var url = root + "/fixture";
         var service = new AiService(Guid.NewGuid(), "fixture", root, AiProtocol.ChatCompletions, "", ["fixture"], []);
         var updates = new List<AiStreamUpdate>();
@@ -217,6 +218,44 @@ internal static class AiAgentChecks
             if (await new AiTerminal(approve with { Access = AgentAccess.Assisted }, service, "fixture", "", null)
                 .Authorize(command, timeout.Token) || approvals != 5) throw new Exception("ambiguous response allowed");
             Console.WriteLine("per-command approval, independent AI review, escalation and full access passed");
+
+            mode = "tool-completion";
+            var catalog = new AiCatalog(Path.Combine(folder.FullName, "test-ai-config.json"), new AiCredentials());
+            var cold = await SlowTool("Start-Sleep -Seconds 6");
+            var coldKey = AiToolTimings.QueryKey(folder.FullName, folder.FullName, AgentAccess.Full, null,
+                "terminal_powershell", JsonSerializer.Serialize(new { command = slowCommand }))!;
+            using (var timings = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder.FullName, "test-ai-config.tool-times.json"))))
+                if (timings.RootElement.GetProperty(coldKey).GetArrayLength() != 1)
+                    throw new Exception("the first successful call did not record a sample");
+            if (!cold.Contains("完成时间待定") || cold.Any(IsCountdown))
+                throw new Exception("the first call published an estimate without history");
+
+            const string repeat = "Start-Sleep -Seconds 12";
+            var timingKey = AiToolTimings.QueryKey(folder.FullName, folder.FullName, AgentAccess.Full, null,
+                "terminal_powershell", JsonSerializer.Serialize(new { command = repeat }))!;
+            for (var i = 0; i < 3; i++) catalog.ToolTimings.Record(timingKey, TimeSpan.FromSeconds(9));
+            var warm = await SlowTool(repeat);
+            if (warm.Where(IsCountdown).Distinct().Count() < 2 || warm.LastOrDefault() != "完成时间待定")
+                throw new Exception("ACP tool countdown did not update and return to unknown: " + string.Join(", ", warm));
+            Console.WriteLine("real ACP records a successful call, uses matching history and clears the hint on completion");
+
+            async Task<string[]> SlowTool(string commandToRun)
+            {
+                step = 0;
+                slowCommand = commandToRun;
+                var chat = new AiConversation { Draft = "Run the delayed test tool" };
+                var hints = new ConcurrentQueue<string>();
+                await chat.SendAsync(service, "fixture", catalog, new AiTransport(), false, () =>
+                {
+                    foreach (var part in chat.Turns.Single().Parts.ToArray())
+                        if (part.ToolCompletionHint is { } hint) hints.Enqueue(hint);
+                }, agent: review with { Access = AgentAccess.Full });
+                var tool = chat.Turns.Single().Parts.Single(part => part.Name == "terminal_powershell");
+                if (!chat.Turns.Single().Complete || tool.State != AiPartState.Complete || tool.ToolCompletionHint != null)
+                    throw new Exception("ACP tool hint remained after completion");
+                return hints.ToArray();
+            }
+            static bool IsCountdown(string hint) => hint.StartsWith("预计约 ") && hint.EndsWith(" 秒后完成");
         }
         var run = RunAll();
         try
@@ -235,6 +274,9 @@ internal static class AiAgentChecks
                     continue;
                 }
                 var body = JsonNode.Parse(await new StreamReader(ctx.Request.InputStream).ReadToEndAsync())!;
+                if (mode == "tool-completion" && body["messages"]?[0]?["content"]?.ToString()
+                    .StartsWith("根据操作类型和已经过的时间") == true)
+                    throw new Exception("the completion estimate made a separate model request");
                 if (body["reasoning_effort"]?.ToString() == "high") thinkingSent = true;
                 if (mode == "terminal" && body["messages"]?.AsArray().First()?["content"]?.ToString().StartsWith("你是独立的 Windows PowerShell") == true)
                 {
@@ -254,13 +296,14 @@ internal static class AiAgentChecks
                 if (tools.Except(["edit", "glob", "grep", "read", "write", "webfetch", "terminal_powershell"]).Any()) throw new Exception("unexpected tool");
                 if (tools.Contains("edit") && !tools.Contains("terminal_powershell")) throw new Exception("missing terminal tool");
                 if (tools.Length > 0 && !tools.Contains("edit") && tools.Contains("write")) throw new Exception("unexpected write");
-                bool tool = tools.Contains("edit") && step < (mode == "web" ? 1 : 2);
+                bool tool = tools.Contains("edit") && step < (mode is "web" or "tool-completion" ? 1 : 2);
                 object delta = new { content = "done" };
                 if (tool)
                 {
-                    var name = mode == "terminal" ? "terminal_powershell" : mode == "web" ? "webfetch" : step == 0 ? "read" : "edit";
+                    var name = mode is "terminal" or "tool-completion" ? "terminal_powershell" : mode == "web" ? "webfetch" : step == 0 ? "read" : "edit";
                     var filePath = mode == "external" ? external : "sample.txt";
                     var arguments = mode == "terminal" ? JsonSerializer.Serialize(new { command })
+                        : mode == "tool-completion" ? JsonSerializer.Serialize(new { command = slowCommand })
                         : mode == "web" ? JsonSerializer.Serialize(new { url, format="text" })
                         : step == 0 ? JsonSerializer.Serialize(new { filePath }) : JsonSerializer.Serialize(new { filePath, oldString="before", newString="after" });
                     delta = new { role = "assistant", tool_calls = new[] { new { index = 0, id = "call" + step++, type = "function", function = new { name, arguments } } } };
@@ -301,6 +344,16 @@ internal static class AiAgentChecks
                 throw new Exception("ACP merged tool details lost stable name, arguments or result");
             Console.WriteLine("real ACP read, edit, review and write passed");
         }
-        finally { folder.Delete(true); outside.Delete(true); }
+        finally
+        {
+            if (!run.IsCompleted)
+            {
+                timeout.Cancel();
+                try { await run; }
+                catch (Exception) { }
+            }
+            folder.Delete(true);
+            outside.Delete(true);
+        }
     }
 }

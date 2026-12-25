@@ -34,6 +34,27 @@ public sealed class SettingsStoreService
         return settings;
     }
 
+    public (bool Dark, bool ReduceMotion) ReadStartupPreferences()
+    {
+        var dark = false;
+        var reduceMotion = false;
+        try
+        {
+            if (!File.Exists(SettingsPath)) return (false, false);
+            using var stream = File.OpenRead(SettingsPath);
+            using var document = JsonDocument.Parse(stream);
+            var root = document.RootElement;
+            dark = root.TryGetProperty("theme", out var theme) &&
+                string.Equals(theme.GetString(), "dark", StringComparison.OrdinalIgnoreCase);
+            reduceMotion = root.TryGetProperty("reduceMotion", out var motion) && motion.ValueKind == JsonValueKind.True;
+        }
+        catch (Exception)
+        {
+            // Startup falls back to light with motion when the settings file cannot be read.
+        }
+        return (dark, reduceMotion);
+    }
+
     public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
         DiagnosticLog.RegisterSecrets([settings.McpToken]);

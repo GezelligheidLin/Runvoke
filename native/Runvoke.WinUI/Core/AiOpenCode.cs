@@ -8,9 +8,13 @@ namespace Runvoke.WinUI.Core;
 internal static class AiOpenCode
 {
     internal const string Version = "1.19.6";
+    internal static readonly string BundledExecutable = Path.Combine(AppContext.BaseDirectory, "tools", "opencode.exe");
     internal static readonly string Executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Runvoke", "tools", "opencode-" + Version, "node_modules", "opencode-windows-x64", "bin", "opencode.exe");
     private const string Checksum = "9A735720499BFAED8FC62DB6F45123AEBFF929F33AF885038068E8068DA51CF5";
+
+    internal static bool IsUsableToolTitle(string? title) =>
+        !string.IsNullOrWhiteSpace(title) && !string.Equals(title.Trim(), "unknown", StringComparison.OrdinalIgnoreCase);
 
     internal static async Task Install()
     {
@@ -18,6 +22,20 @@ internal static class AiOpenCode
         var file = Executable + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
+            if (File.Exists(BundledExecutable))
+            {
+                await using (var source = File.OpenRead(BundledExecutable))
+                await using (var destination = new FileStream(file, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                {
+                    if (source.Length != 213026184) throw new AiException("随应用提供的项目工具长度不正确。");
+                    await source.CopyToAsync(destination);
+                    destination.Position = 0;
+                    if (Convert.ToHexString(await SHA256.HashDataAsync(destination)) != Checksum)
+                        throw new AiException("随应用提供的项目工具校验失败。");
+                }
+                File.Move(file, Executable, true);
+                return;
+            }
             using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
             var token = timeout.Token;
@@ -44,7 +62,8 @@ internal static class AiOpenCode
     }
 
     internal static async Task<string> Run(AiService service, string model, string key, List<AiMessage> history,
-        AgentRequest request, Action<AiStreamUpdate> output, CancellationToken token, Stopwatch? execution = null, AiThinkingSettings? thinking = null, string? thinkingValue = null)
+        AgentRequest request, Action<AiStreamUpdate> output, CancellationToken token, Stopwatch? execution = null,
+        AiThinkingSettings? thinking = null, string? thinkingValue = null, Action<string, int?>? measureToolsIn = null)
     {
         if (!File.Exists(Executable)) throw new AiException($"未安装项目工具 {Version}，请重新选择项目。");
         if (model.IndexOfAny(['{', '}', '\r', '\n']) >= 0)
@@ -57,6 +76,7 @@ internal static class AiOpenCode
         if (!full) await Task.Run(() => workspace.Snapshot(token, history.LastOrDefault(m => m.role == "user")?.content ?? ""), token);
         var scope = workspace.IsPartial ? $"本轮仅加载部分目录内容（{workspace.LoadedCount} 个文件）" : "";
         var directory = full ? Path.GetFullPath(request.Directory) : workspace.Work;
+        if (!workspace.IsPartial) measureToolsIn?.Invoke(directory, full ? null : workspace.LoadedCount);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
         await using var terminal = new AiTerminalBridge(new AiTerminal(request, service, model, key, execution), timeout.Token);
@@ -278,6 +298,8 @@ internal static class AiOpenCode
                 var web = call?["kind"]?.ToString() == "fetch";
                 var description = web ? $"访问网页\n{target}\n\n网址可能包含项目数据，网页内容会发送给模型。"
                     : $"访问项目副本以外的路径\n{target}\n\n本次操作可能读取或直接修改真实文件。修改立即生效，无法通过停止撤销。";
+                if (call?["toolCallId"] is { } toolId)
+                    output(new(AiPartKind.Tool, "acp-tool-" + toolId, "", ServerTool: true, ToolNeedsApproval: true));
                 execution?.Stop();
                 try { allowed = await request.ApproveTool(description, token); }
                 finally { execution?.Start(); }
@@ -302,23 +324,24 @@ internal static class AiOpenCode
             else if (type is "tool_call" or "tool_call_update" && update["toolCallId"] is { } id)
             {
                 _last = AiPartKind.Tool;
-                var state = update["status"]?.ToString() switch
+                var status = update["status"]?.ToString();
+                var state = status switch
                 {
-                    "completed" => AiPartState.Complete, "failed" => AiPartState.Failed, _ => AiPartState.Working
+                    "completed" => AiPartState.Complete, "failed" => AiPartState.Failed, _ => (AiPartState?)null
                 };
                 var input = ToolInput(update);
                 var result = ToolOutput(update);
                 var key = id.ToString();
                 var title = update["title"]?.ToString();
                 string? name = null;
-                if (!string.IsNullOrWhiteSpace(title) && !_toolNames.ContainsKey(key))
+                if (IsUsableToolTitle(title) && !_toolNames.ContainsKey(key))
                 {
                     // ACP may first emit a tool_call_update and later replace the title with a path.
-                    _toolNames[key] = title;
+                    _toolNames[key] = title!;
                     name = title;
                 }
                 output(new(AiPartKind.Tool, "acp-tool-" + key, input ?? "", name,
-                    state, Snapshot: input != null, ServerTool: true, Result: result));
+                    state, Snapshot: input != null, ServerTool: true, Result: result, ToolStarted: status == "in_progress"));
             }
         }
 

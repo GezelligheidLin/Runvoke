@@ -1205,16 +1205,85 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         catch (Exception error) { await ShowErrorAsync("保存设置失败", error); }
     }
 
-    private void ApplyTheme()
+    private void ApplyTheme(bool applyTitleBar = true, bool applyCompanion = true)
     {
         var theme = _settings.Theme == "dark" ? ElementTheme.Dark : ElementTheme.Light;
         DropRoot.RequestedTheme = theme;
+        _backdrop?.SetDark(theme == ElementTheme.Dark);
         try { _notificationWindow?.SetTheme(theme); }
         catch (Exception error) { DiagnosticLog.Error("Notification.SetTheme", error); }
-        _companionWindow?.SetTheme(theme);
-        ApplyTitleBarTheme(theme == ElementTheme.Dark);
+        if (applyCompanion) _companionWindow?.SetTheme(theme);
+        if (applyTitleBar)
+        {
+            SetTitleBarSurface(theme == ElementTheme.Dark);
+            ApplyTitleBarTheme(theme == ElementTheme.Dark);
+        }
         DiagnosticLog.Info("Theme.Applied", _settings.Theme);
     }
+
+    private static Windows.UI.Color ThemeSidebarColor(bool dark) =>
+        Microsoft.UI.ColorHelper.FromArgb(0xFF, dark ? (byte)0x1E : (byte)0xEF, dark ? (byte)0x23 : (byte)0xEB, dark ? (byte)0x20 : (byte)0xE4);
+
+    private void SetTitleBarSurface(bool dark) =>
+        AppTitleBar.Background = new SolidColorBrush(ThemeSidebarColor(dark));
+
+    private DispatcherQueueTimer? _titleBarThemeTimer;
+    private readonly Stopwatch _titleBarThemeClock = new();
+    private bool _titleBarThemeTargetDark;
+    private Windows.UI.Color _titleBarThemeFrom;
+    private Windows.UI.Color _titleBarThemeTo;
+
+    private void StartTitleBarThemeTransition(bool fromDark, bool toDark)
+    {
+        if (_titleBarThemeTimer is not null)
+        {
+            _titleBarThemeTimer.Stop();
+            _titleBarThemeTimer.Tick -= TitleBarThemeTimer_Tick;
+        }
+        _titleBarThemeFrom = ThemeSidebarColor(fromDark);
+        _titleBarThemeTo = ThemeSidebarColor(toDark);
+        _titleBarThemeTargetDark = toDark;
+        _titleBarThemeClock.Restart();
+        _titleBarThemeTimer = DispatcherQueue.CreateTimer();
+        _titleBarThemeTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _titleBarThemeTimer.IsRepeating = true;
+        _titleBarThemeTimer.Tick += TitleBarThemeTimer_Tick;
+        _titleBarThemeTimer.Start();
+    }
+
+    private void TitleBarThemeTimer_Tick(DispatcherQueueTimer timer, object args)
+    {
+        var progress = Math.Clamp(_titleBarThemeClock.Elapsed.TotalMilliseconds / 620, 0, 1);
+        var eased = progress * progress * (3 - 2 * progress);
+        var color = InterpolateColor(_titleBarThemeFrom, _titleBarThemeTo, eased);
+        AppTitleBar.Background = new SolidColorBrush(color);
+        ApplyTitleBarBackground(_mainAppWindow, color);
+        _companionWindow?.SetTitleBarBackground(color);
+        if (progress < 1) return;
+        timer.Stop();
+        timer.Tick -= TitleBarThemeTimer_Tick;
+        _titleBarThemeTimer = null;
+        _titleBarThemeClock.Stop();
+        ApplyTitleBarTheme(_titleBarThemeTargetDark);
+        SetTitleBarSurface(_titleBarThemeTargetDark);
+        _companionWindow?.SetTheme(_titleBarThemeTargetDark ? ElementTheme.Dark : ElementTheme.Light);
+    }
+
+    internal static void ApplyTitleBarBackground(AppWindow? appWindow, Windows.UI.Color color)
+    {
+        if (appWindow is null || !AppWindowTitleBar.IsCustomizationSupported()) return;
+        var titleBar = appWindow.TitleBar;
+        titleBar.BackgroundColor = color;
+        titleBar.InactiveBackgroundColor = color;
+        titleBar.ButtonBackgroundColor = color;
+        titleBar.ButtonInactiveBackgroundColor = color;
+    }
+
+    private static Windows.UI.Color InterpolateColor(Windows.UI.Color from, Windows.UI.Color to, double progress) =>
+        Microsoft.UI.ColorHelper.FromArgb(0xFF,
+            (byte)Math.Round(from.R + (to.R - from.R) * progress),
+            (byte)Math.Round(from.G + (to.G - from.G) * progress),
+            (byte)Math.Round(from.B + (to.B - from.B) * progress));
 
     private void ApplyTitleBarTheme(bool dark) => ApplyTitleBarTheme(_mainAppWindow, dark);
 
@@ -1553,6 +1622,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             catch { ShowToast("AI 配置读取失败，请检查配置文件权限及格式。", true); }
         }
         TestSettingsPanel.Visibility = tag == "test" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "integration") EnsureMcpToolToggles();
         SettingsScrollViewer.ChangeView(null, 0, null, true);
     }
 
@@ -1660,23 +1730,21 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private async Task RevealThemeAsync(FrameworkElement? origin)
     {
         var target = _settings.Theme == "dark" ? ElementTheme.Dark : ElementTheme.Light;
+        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid);
+        _revealCts?.Cancel();
+        _revealCts = null;
+        if (_revealSnapshot is not null)
+        {
+            WindowFrame.Children.Remove(_revealSnapshot);
+            _revealSnapshot = null;
+        }
+        visual.Clip = null;
         if (origin is null || _settings.ReduceMotion ||
             DropRoot.ActualTheme == target || RootGrid.ActualWidth < 1 || RootGrid.ActualHeight < 1)
         {
             ApplyTheme();
             return;
         }
-
-        // Take over from a running reveal: drop its snapshot and clip so the new one captures the
-        // fully themed frame underneath.
-        _revealCts?.Cancel();
-        if (_revealSnapshot is not null)
-        {
-            WindowFrame.Children.Remove(_revealSnapshot);
-            _revealSnapshot = null;
-        }
-        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(RootGrid);
-        visual.Clip = null;
 
         var cts = new CancellationTokenSource();
         _revealCts = cts;
@@ -1686,11 +1754,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             // Render at DIP resolution: the snapshot only lives for the reveal, and rendering at the
             // full raster scale stalled the UI thread for a beat before the animation could start.
             var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
-            await bitmap.RenderAsync(RootGrid, Math.Max(1, (int)RootGrid.ActualWidth), Math.Max(1, (int)RootGrid.ActualHeight));
+            await bitmap.RenderAsync(WindowFrame, Math.Max(1, (int)WindowFrame.ActualWidth), Math.Max(1, (int)WindowFrame.ActualHeight));
             if (cts.IsCancellationRequested) return;
             // The old look sits underneath the live UI, which is opaque until it gets clipped below.
             snapshot = new Image { Source = bitmap, Stretch = Stretch.Fill, IsHitTestVisible = false };
-            Grid.SetRow(snapshot, Grid.GetRow(RootGrid));
+            Grid.SetRowSpan(snapshot, 2);
             _revealSnapshot = snapshot;
             WindowFrame.Children.Insert(0, snapshot);
             var shown = new TaskCompletionSource();
@@ -1700,20 +1768,35 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             await Task.WhenAny(shown.Task, Task.Delay(40));
             if (cts.IsCancellationRequested) return;
 
+            var companion = _companionWindow;
+            if (companion is not null)
+                await companion.PrepareThemeTransitionAsync(target);
+            if (cts.IsCancellationRequested) return;
+
             var center = origin.TransformToVisual(RootGrid)
                 .TransformPoint(new Windows.Foundation.Point(origin.ActualWidth / 2, origin.ActualHeight / 2));
-            var width = RootGrid.ActualWidth;
-            var height = RootGrid.ActualHeight;
+            var frameCenter = origin.TransformToVisual(WindowFrame)
+                .TransformPoint(new Windows.Foundation.Point(origin.ActualWidth / 2, origin.ActualHeight / 2));
             var radius = (float)Math.Sqrt(
-                Math.Pow(Math.Max(center.X, width - center.X), 2) +
-                Math.Pow(Math.Max(center.Y, height - center.Y), 2)) + 2;
+                Math.Pow(Math.Max(frameCenter.X, WindowFrame.ActualWidth - frameCenter.X), 2) +
+                Math.Pow(Math.Max(frameCenter.Y, WindowFrame.ActualHeight - frameCenter.Y), 2)) + 2;
 
             var compositor = visual.Compositor;
             var circle = compositor.CreateEllipseGeometry();
             circle.Center = new System.Numerics.Vector2((float)center.X, (float)center.Y);
             circle.Radius = System.Numerics.Vector2.Zero;
             visual.Clip = compositor.CreateGeometricClip(circle);
-            ApplyTheme();
+            var titleBarVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(AppTitleBar);
+            var titleBarCenter = origin.TransformToVisual(AppTitleBar)
+                .TransformPoint(new Windows.Foundation.Point(origin.ActualWidth / 2, origin.ActualHeight / 2));
+            var titleBarCircle = compositor.CreateEllipseGeometry();
+            titleBarCircle.Center = new System.Numerics.Vector2((float)titleBarCenter.X, (float)titleBarCenter.Y);
+            titleBarCircle.Radius = System.Numerics.Vector2.Zero;
+            titleBarVisual.Clip = compositor.CreateGeometricClip(titleBarCircle);
+            var oldDark = DropRoot.ActualTheme == ElementTheme.Dark;
+            StartTitleBarThemeTransition(oldDark, target == ElementTheme.Dark);
+            companion?.StartThemeTransition(target);
+            ApplyTheme(applyTitleBar: false, applyCompanion: false);
 
             var grow = compositor.CreateVector2KeyFrameAnimation();
             grow.InsertKeyFrame(1, new System.Numerics.Vector2(radius),
@@ -1722,14 +1805,25 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             var finished = new TaskCompletionSource();
             var batch = compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
             circle.StartAnimation("Radius", grow);
+            var titleBarGrow = compositor.CreateVector2KeyFrameAnimation();
+            titleBarGrow.InsertKeyFrame(1, new System.Numerics.Vector2(radius),
+                compositor.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.45f, 0f), new System.Numerics.Vector2(0.2f, 1f)));
+            titleBarGrow.Duration = TimeSpan.FromMilliseconds(620);
+            titleBarCircle.StartAnimation("Radius", titleBarGrow);
             batch.Completed += (_, _) => finished.TrySetResult();
             batch.End();
             await Task.WhenAny(finished.Task, Task.Delay(1200));
+            if (ReferenceEquals(_revealCts, cts))
+            {
+                ApplyTitleBarTheme(target == ElementTheme.Dark);
+                SetTitleBarSurface(target == ElementTheme.Dark);
+                companion?.CompleteThemeTransition(target);
+            }
         }
         catch (Exception error)
         {
             DiagnosticLog.Error("Theme.Reveal", error);
-            if (ReferenceEquals(_revealCts, cts) && DropRoot.RequestedTheme != target) ApplyTheme();
+            if (ReferenceEquals(_revealCts, cts)) ApplyTheme();
         }
         finally
         {
@@ -1741,6 +1835,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             if (ReferenceEquals(_revealCts, cts))
             {
                 visual.Clip = null;
+                Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(AppTitleBar).Clip = null;
                 _revealCts = null;
             }
             cts.Dispose();
@@ -2305,6 +2400,20 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private readonly Dictionary<string, CheckBox> _mcpToolToggles = [];
     private bool _applyingMcpToolUi;
+    private bool _mcpToolTogglesBuilt;
+
+    // The 30+ toggle rows live in a collapsed settings section; building them lazily keeps the
+    // startup path short so the splash frame appears immediately.
+    private void EnsureMcpToolToggles()
+    {
+        if (_mcpToolTogglesBuilt) return;
+        _mcpToolTogglesBuilt = true;
+        BuildMcpToolToggles();
+        ApplyMcpToolTogglesState();
+    }
+
+    private bool IsToolEnabledBySettings(string name) =>
+        !_settings.McpToolsCustomized || _settings.McpAllowedTools.Contains(name);
 
     private void BuildMcpToolToggles()
     {
@@ -2410,7 +2519,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         UpdateMcpToolSummary();
     }
 
-    private void ApplyMcpToolSettingsToUi()
+    private void ApplyMcpToolTogglesState()
     {
         _applyingMcpToolUi = true;
         try
@@ -2419,10 +2528,27 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             McpModeReadRadio.IsChecked = _settings.McpReadOnly;
             UpdateMcpModePill(animate: false);
             foreach (var (name, toggle) in _mcpToolToggles)
-                toggle.IsChecked = !_settings.McpToolsCustomized || _settings.McpAllowedTools.Contains(name);
-            UpdateMcpWriteToolAvailability();
+                toggle.IsChecked = IsToolEnabledBySettings(name);
+            foreach (var tool in McpService.ToolCatalog.Where(item => item.Writes))
+                if (_mcpToolToggles.TryGetValue(tool.Name, out var toggle))
+                    toggle.IsEnabled = !_settings.McpReadOnly;
         }
         finally { _applyingMcpToolUi = false; }
+        UpdateMcpToolSummary();
+    }
+
+    private void ApplyMcpToolSettingsToUi()
+    {
+        _applyingMcpToolUi = true;
+        try
+        {
+            McpModeEditRadio.IsChecked = !_settings.McpReadOnly;
+            McpModeReadRadio.IsChecked = _settings.McpReadOnly;
+            UpdateMcpModePill(animate: false);
+        }
+        finally { _applyingMcpToolUi = false; }
+        if (_mcpToolTogglesBuilt) ApplyMcpToolTogglesState();
+        else UpdateMcpToolSummary();
         ApplyMcpToolPolicy();
     }
 
@@ -2521,9 +2647,12 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         McpConfigToggleText.Text = open ? "收起" : "预览";
     }
 
-    private void McpToolsToggleButton_Click(object sender, RoutedEventArgs args) =>
+    private void McpToolsToggleButton_Click(object sender, RoutedEventArgs args)
+    {
+        EnsureMcpToolToggles();
         SetMcpDisclosure(McpToolsPanel, McpToolsToggleIcon, McpToolsToggleButton,
             McpToolsPanel.Visibility != Visibility.Visible, "工具清单");
+    }
 
     private void McpToolsSelectAllButton_Click(object sender, RoutedEventArgs args)
     {
@@ -2547,7 +2676,9 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         int readTotal = 0, readOn = 0, writeTotal = 0, writeOn = 0;
         foreach (var tool in McpService.ToolCatalog)
         {
-            var on = _mcpToolToggles.TryGetValue(tool.Name, out var toggle) && toggle.IsChecked == true;
+            var on = _mcpToolToggles.TryGetValue(tool.Name, out var toggle)
+                ? toggle.IsChecked == true
+                : IsToolEnabledBySettings(tool.Name);
             if (tool.Writes) { writeTotal++; if (on) writeOn++; }
             else { readTotal++; if (on) readOn++; }
         }

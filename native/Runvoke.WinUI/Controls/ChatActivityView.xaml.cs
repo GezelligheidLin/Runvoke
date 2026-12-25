@@ -10,6 +10,7 @@ public sealed partial class ChatActivityView : UserControl
     private readonly AiReplyPart _part;
     private readonly ChatReveal _reveal;
     private int _version = -1;
+    private string? _completionHint;
 
     internal ChatActivityView(AiReplyPart part, Func<bool> reduceMotion)
     {
@@ -21,8 +22,11 @@ public sealed partial class ChatActivityView : UserControl
 
     internal void Update()
     {
-        if (_version == _part.Version) return;
+        var partChanged = _version != _part.Version;
+        var hint = _part.ToolCompletionHint;
+        if (!partChanged && _completionHint == hint) return;
         _version = _part.Version;
+        _completionHint = hint;
         var thinking = _part.Kind == AiPartKind.Thinking;
         Heading.Text = thinking ? _part.State switch
         {
@@ -37,9 +41,12 @@ public sealed partial class ChatActivityView : UserControl
             _ => thinking ? "\uEA80" : "\uE90F",
         };
         var summary = thinking ? Regex.Replace(_part.Text.ToString(), @"\s+", " ").Trim() : _part.Name;
+        if (hint is not null)
+            summary = summary.Length == 0 ? hint : $"{hint} · {summary}";
         Preview.Text = summary.Length == 0 ? string.Empty : "· " + summary;
+        if (!thinking) ToolState.Text = hint is null ? Heading.Text : $"{Heading.Text} · {hint}";
         UpdateTooltip();
-        if (_reveal.Expanded) UpdateBody();
+        if (partChanged && _reveal.Expanded) UpdateBody();
         UpdateName();
     }
 
@@ -55,7 +62,7 @@ public sealed partial class ChatActivityView : UserControl
             return;
         }
 
-        var name = string.IsNullOrWhiteSpace(_part.Name) ? "服务未提供工具名称" : _part.Name;
+        var name = AiOpenCode.IsUsableToolTitle(_part.Name) ? _part.Name! : "工具名称暂不可用";
         var args = _part.Text.Length == 0
             ? _part.State == AiPartState.Working ? "等待服务返回参数…" : "无参数"
             : FormatJson(_part.Text.ToString());
@@ -69,7 +76,6 @@ public sealed partial class ChatActivityView : UserControl
             _ => "调用已完成，服务未提供返回内容。",
         };
         ToolName.Text = name;
-        ToolState.Text = ToolStateText();
         ToolId.Text = _part.Id;
         Parameters.Text = args;
         Result.Text = result;
@@ -87,7 +93,7 @@ public sealed partial class ChatActivityView : UserControl
         ToolTipService.SetToolTip(Toggle, Preview.IsTextTrimmed ? Preview.Text.TrimStart('·', ' ') : null);
 
     private void UpdateName() => AutomationProperties.SetName(Toggle,
-        $"{Heading.Text} {(_part.Kind == AiPartKind.Tool ? _part.Name : "")}，{(_reveal.Expanded ? "收起" : "展开")}详情");
+        $"{Heading.Text} {(_part.Kind == AiPartKind.Tool ? Preview.Text.TrimStart('·', ' ') : "")}，{(_reveal.Expanded ? "收起" : "展开")}详情");
 
     private void ToggleDetails(object sender, RoutedEventArgs args)
     {

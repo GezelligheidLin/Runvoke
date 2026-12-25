@@ -40,6 +40,21 @@ internal static class NativeWindowStyles
         SetWindowPos(hwnd, HwndTopMost, 0, 0, 0, 0, 0x0020 | 0x0001 | 0x0002 | 0x0020);
     }
 
+    /// <summary>Borderless, top-most splash frame applied through Win32 styles; the
+    /// presenter SetBorderAndTitleBar/IsAlwaysOnTop calls each block the UI thread for
+    /// ~110ms right at startup, delaying the first splash frame.</summary>
+    public static void MakeSplashWindow(IntPtr hwnd)
+    {
+        var windowStyle = GetWindowLongPtr(hwnd, GwlStyle).ToInt64();
+        windowStyle &= ~(WsCaption | WsThickFrame | WsSysMenu | WsMinimizeBox | WsMaximizeBox);
+        SetWindowLongPtr(hwnd, GwlStyle, new IntPtr(windowStyle));
+        var style = GetWindowLongPtr(hwnd, GwlExStyle).ToInt64();
+        style |= WsExToolWindow;
+        style &= ~WsExAppWindow;
+        SetWindowLongPtr(hwnd, GwlExStyle, new IntPtr(style));
+        SetWindowPos(hwnd, HwndTopMost, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0020);
+    }
+
     public static IDisposable InstallTransparentHitTest(IntPtr hwnd, Func<int, int, bool> isInside)
     {
         var hook = new HitTestHook(hwnd, isInside);
