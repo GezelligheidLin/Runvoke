@@ -106,6 +106,15 @@ internal sealed class AiCatalog
     {
         if (string.IsNullOrWhiteSpace(model) || !Services.Any(item => item.Id == service.Id && item.Models.Contains(model)))
             throw new AiException("请先保存服务和模型。");
+        var saved = ValidateThinking(setting);
+        Persist(_data with { Services = Services.Select(item => item.Id == service.Id
+            ? item with { Thinking = new Dictionary<string, AiThinkingSettings>(item.Thinking ?? new(StringComparer.Ordinal), StringComparer.Ordinal) { [model] = saved } }
+            : item).ToList() });
+        Changed?.Invoke();
+    }
+
+    internal static AiThinkingSettings ValidateThinking(AiThinkingSettings setting)
+    {
         var additionalParameters = setting.AdditionalParameters ?? [];
         if (!Regex.IsMatch(setting.ParameterPath, @"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,5}$"))
             throw new AiException("请求字段路径格式无效。");
@@ -123,10 +132,19 @@ internal sealed class AiCatalog
         }))
             throw new AiException("附加请求字段请按“字段路径=JSON 值”填写，最多 8 项。");
         var selected = setting.Options.Any(option => option.Value == setting.SelectedValue) ? setting.SelectedValue : setting.Options[0].Value;
-        var saved = setting with { SelectedValue = selected, AdditionalParameters = additionalParameters };
-        Persist(_data with { Services = Services.Select(item => item.Id == service.Id
-            ? item with { Thinking = new Dictionary<string, AiThinkingSettings>(item.Thinking ?? new(StringComparer.Ordinal), StringComparer.Ordinal) { [model] = saved } }
-            : item).ToList() });
+        return setting with { SelectedValue = selected, AdditionalParameters = additionalParameters };
+    }
+
+    public void UpdateModelsAndThinking(AiService service, string[] discovered, IReadOnlyDictionary<string, AiThinkingSettings> thinkingUpdates)
+    {
+        var current = Services.FirstOrDefault(item => item.Id == service.Id) ?? throw new AiException("服务已被删除，请重新保存。");
+        var validated = thinkingUpdates.ToDictionary(pair => pair.Key, pair => ValidateThinking(pair.Value), StringComparer.Ordinal);
+        var manualSet = current.Manual.ToHashSet(StringComparer.Ordinal);
+        var cleanDiscovered = (discovered ?? []).Select(m => m.Trim()).Where(m => m.Length > 0 && !manualSet.Contains(m)).Distinct(StringComparer.Ordinal).ToArray();
+        var available = current.Manual.Concat(cleanDiscovered).ToHashSet(StringComparer.Ordinal);
+        var merged = new Dictionary<string, AiThinkingSettings>(current.Thinking ?? new(StringComparer.Ordinal), StringComparer.Ordinal);
+        foreach (var pair in validated) if (available.Contains(pair.Key)) merged[pair.Key] = pair.Value;
+        Persist(_data with { Services = Services.Select(item => item.Id == current.Id ? item with { Discovered = cleanDiscovered, Thinking = merged } : item).ToList() });
         Changed?.Invoke();
     }
 

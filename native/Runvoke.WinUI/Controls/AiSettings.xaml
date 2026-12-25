@@ -1,33 +1,298 @@
-<UserControl x:Class="Runvoke.WinUI.Controls.AiSettings" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <StackPanel Spacing="12" Padding="3,16">
-    <TextBlock Text="AI 服务" Style="{StaticResource RunvokeSettingTitleStyle}"/>
-    <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <ComboBox x:Name="Profiles" HorizontalAlignment="Stretch" PlaceholderText="选择服务" AutomationProperties.Name="已配置服务" SelectionChanged="ProfileChanged"/>
-      <Button Grid.Column="1" Content="新增服务" Click="AddService"/>
+<UserControl x:Class="Runvoke.WinUI.Controls.AiSettings"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:Runvoke.WinUI.Controls"
+             FontFamily="{StaticResource RunvokeUiFont}"
+             KeyDown="Root_KeyDown">
+  <UserControl.Resources>
+    <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style TargetType="PasswordBox" BasedOn="{StaticResource DefaultPasswordBoxStyle}">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+
+    <Style x:Key="AiSmallOutlineButtonStyle" TargetType="Button" BasedOn="{StaticResource RunvokeOutlineButtonStyle}">
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Padding" Value="12,0" />
+    </Style>
+
+    <Style x:Key="PlainActionButtonStyle" TargetType="Button">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="UseSystemFocusVisuals" Value="True" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid x:Name="Root" Background="Transparent">
+              <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+              <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="CommonStates">
+                  <VisualState x:Name="Normal" />
+                  <VisualState x:Name="PointerOver" />
+                  <VisualState x:Name="Pressed">
+                    <VisualState.Setters><Setter Target="Root.Opacity" Value="0.65" /></VisualState.Setters>
+                  </VisualState>
+                  <VisualState x:Name="Disabled">
+                    <VisualState.Setters><Setter Target="Root.Opacity" Value="0.45" /></VisualState.Setters>
+                  </VisualState>
+                </VisualStateGroup>
+              </VisualStateManager.VisualStateGroups>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="ServiceRailRadioStyle" TargetType="RadioButton">
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0,0,0,4" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Foreground" Value="{ThemeResource RunvokeInkBrush}" />
+      <Setter Property="FontFamily" Value="{StaticResource RunvokeUiFont}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="UseSystemFocusVisuals" Value="True" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Grid x:Name="Root" Background="Transparent">
+              <Border x:Name="Fill" Background="{ThemeResource RunvokeAccentSoftBrush}" CornerRadius="4" Opacity="0" />
+              <Border x:Name="HoverFill" Background="{ThemeResource RunvokeHoverBrush}" BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="1" CornerRadius="4" Opacity="0" />
+              <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" VerticalAlignment="Stretch" Margin="0,7" CornerRadius="2" Background="{ThemeResource RunvokeAccentBrush}" Opacity="0" />
+              <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="13,9,10,9" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+              <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="CommonStates">
+                  <VisualState x:Name="Normal" />
+                  <VisualState x:Name="PointerOver">
+                    <VisualState.Setters><Setter Target="HoverFill.Opacity" Value="1" /></VisualState.Setters>
+                  </VisualState>
+                  <VisualState x:Name="Pressed">
+                    <VisualState.Setters><Setter Target="Root.Opacity" Value="0.8" /></VisualState.Setters>
+                  </VisualState>
+                  <VisualState x:Name="Disabled">
+                    <VisualState.Setters><Setter Target="Root.Opacity" Value="0.5" /></VisualState.Setters>
+                  </VisualState>
+                </VisualStateGroup>
+                <VisualStateGroup x:Name="CheckStates">
+                  <VisualState x:Name="Unchecked" />
+                  <VisualState x:Name="Checked">
+                    <VisualState.Setters>
+                      <Setter Target="Fill.Opacity" Value="1" />
+                      <Setter Target="Bar.Opacity" Value="1" />
+                    </VisualState.Setters>
+                  </VisualState>
+                </VisualStateGroup>
+              </VisualStateManager.VisualStateGroups>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <DataTemplate x:Key="ServiceRailItemTemplate" x:DataType="controls:ServiceRailItem">
+      <RadioButton Style="{StaticResource ServiceRailRadioStyle}" GroupName="AiServiceRailGroup" IsChecked="{x:Bind IsSelected}" Checked="ServiceRail_Checked" AutomationProperties.Name="{x:Bind Name}">
+        <StackPanel Spacing="3">
+          <Grid>
+            <TextBlock Text="{x:Bind Name}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeInkBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <Ellipse Width="6" Height="6" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" Fill="{ThemeResource RunvokeAccentBrush}" Visibility="{x:Bind DirtyDotVisibility}" ToolTipService.ToolTip="有未保存的更改" />
+          </Grid>
+          <TextBlock Text="{x:Bind Subtitle}" FontSize="10" Foreground="{ThemeResource RunvokeMutedBrush}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </RadioButton>
+    </DataTemplate>
+
+    <DataTemplate x:Key="ModelRowTemplate" x:DataType="controls:ModelRowItem">
+      <StackPanel>
+        <Grid Padding="10,8" ColumnSpacing="6" MinHeight="44">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="{x:Bind Model}" FontFamily="{StaticResource RunvokeMonoFont}" FontSize="12" Foreground="{ThemeResource RunvokeInkBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Model}" />
+          <Button Grid.Column="1" Tag="{x:Bind Model}" Click="ModelThinkingToggle_Click" Style="{StaticResource PlainActionButtonStyle}" VerticalAlignment="Center" AutomationProperties.Name="{x:Bind ThinkingAutomationName}">
+            <Grid>
+              <Border Background="{ThemeResource RunvokeAccentSoftBrush}" CornerRadius="3" Padding="8,4" Visibility="{x:Bind ThinkingOnVisibility, Mode=OneWay}">
+                <TextBlock Text="{x:Bind BadgeText, Mode=OneWay}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+              </Border>
+              <Border Background="{ThemeResource RunvokeSurfaceMutedBrush}" CornerRadius="3" Padding="8,4" Visibility="{x:Bind ThinkingOffVisibility, Mode=OneWay}">
+                <TextBlock Text="{x:Bind BadgeText, Mode=OneWay}" FontSize="10" Foreground="{ThemeResource RunvokeMutedBrush}" />
+              </Border>
+            </Grid>
+          </Button>
+          <Button Grid.Column="2" Content="测试" Tag="{x:Bind Model}" Click="ModelTest_Click" Style="{StaticResource RunvokeLinkButtonStyle}" MinHeight="28" Padding="8,0" FontSize="11" VerticalAlignment="Center" AutomationProperties.Name="{x:Bind TestAutomationName}" />
+          <Button Grid.Column="3" Tag="{x:Bind Model}" Click="ModelRemove_Click" Style="{StaticResource RunvokeGhostButtonStyle}" Width="28" MinWidth="0" MinHeight="28" Padding="0" VerticalAlignment="Center" ToolTipService.ToolTip="从列表中移除（保存后生效）" AutomationProperties.Name="{x:Bind RemoveAutomationName}">
+            <FontIcon Glyph="&#xE711;" FontSize="10" />
+          </Button>
+        </Grid>
+
+        <Border Margin="8,0,8,10" Padding="10,10" CornerRadius="4" Background="{ThemeResource RunvokeSurfaceMutedBrush}" Visibility="{x:Bind EditorVisibility, Mode=OneWay}">
+          <StackPanel Spacing="8">
+            <Grid>
+              <CheckBox Content="启用思考强度选择" Style="{StaticResource RunvokeCheckBoxStyle}" FontSize="11" Foreground="{ThemeResource RunvokeInkBrush}" IsChecked="{x:Bind ThinkingEnabled, Mode=OneWay}" Tag="{x:Bind Model}" Checked="ThinkingEnabled_Changed" Unchecked="ThinkingEnabled_Changed" VerticalAlignment="Center" />
+              <Button Content="恢复默认" Tag="{x:Bind Model}" Click="ResetThinking_Click" Style="{StaticResource RunvokeLinkButtonStyle}" FontSize="10" MinHeight="24" Padding="6,0" HorizontalAlignment="Right" VerticalAlignment="Center" />
+            </Grid>
+
+            <TextBlock Text="思考等级（显示名=请求值，每行一项）" FontSize="11" Foreground="{ThemeResource RunvokeMutedBrush}" />
+            <TextBox Text="{x:Bind OptionsText, Mode=OneWay}" Tag="{x:Bind Model}" TextChanged="ThinkingOptions_TextChanged" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="120" FontSize="11" IsEnabled="{x:Bind InputsEnabled, Mode=OneWay}" PlaceholderText="低=low&#10;中=medium&#10;高=high" />
+
+            <Button Tag="{x:Bind Model}" Click="ThinkingAdvanced_Click" Style="{StaticResource RunvokeLinkButtonStyle}" HorizontalAlignment="Left" Padding="0" MinHeight="24" FontSize="10">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <FontIcon Glyph="{x:Bind AdvancedGlyph, Mode=OneWay}" FontSize="9" VerticalAlignment="Center" />
+                <TextBlock Text="高级请求参数（字段路径与附加 JSON）" FontSize="10" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
+            <StackPanel Spacing="6" Visibility="{x:Bind AdvancedVisibility, Mode=OneWay}">
+              <TextBlock Text="请求字段路径" FontSize="10" Foreground="{ThemeResource RunvokeMutedBrush}" />
+              <TextBox Text="{x:Bind PathText, Mode=OneWay}" Tag="{x:Bind Model}" TextChanged="ThinkingPath_TextChanged" FontFamily="{StaticResource RunvokeMonoFont}" FontSize="11" MinHeight="32" IsEnabled="{x:Bind InputsEnabled, Mode=OneWay}" PlaceholderText="reasoning_effort" />
+              <TextBlock Text="附加请求字段（字段路径=JSON 值，每行一项）" FontSize="10" Foreground="{ThemeResource RunvokeMutedBrush}" Margin="0,4,0,0" />
+              <TextBox Text="{x:Bind AdditionalText, Mode=OneWay}" Tag="{x:Bind Model}" TextChanged="ThinkingAdditional_TextChanged" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" MaxHeight="96" FontSize="11" IsEnabled="{x:Bind InputsEnabled, Mode=OneWay}" PlaceholderText="thinking.type=&quot;adaptive&quot;&#10;thinking.budget_tokens=8192" />
+              <TextBlock Text="默认路径：Chat Completions 为 reasoning_effort，Responses 为 reasoning.effort，Anthropic 为 output_config.effort（默认附带 thinking.type=adaptive）。" FontSize="10" LineHeight="16" Foreground="{ThemeResource RunvokeMutedBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+        <Border Height="1" Background="{ThemeResource RunvokeLineBrush}" Visibility="{x:Bind DividerVisibility, Mode=OneWay}" />
+      </StackPanel>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <StackPanel Padding="0,0,4,8" Spacing="0">
+    <Grid Margin="0,0,0,14">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+      <StackPanel Spacing="4">
+        <TextBlock Text="AI 服务" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeInkBrush}" />
+        <TextBlock Text="连接模型服务商并管理可用模型，保存后即可在 AI 对话中使用。" FontSize="11" Foreground="{ThemeResource RunvokeMutedBrush}" TextWrapping="Wrap" />
+      </StackPanel>
+      <Button Grid.Column="1" Content="打开 AI 对话" Style="{StaticResource AiSmallOutlineButtonStyle}" VerticalAlignment="Center" Click="OpenChat" />
     </Grid>
-    <TextBox x:Name="ServiceName" Header="服务名称"/>
-    <TextBox x:Name="Endpoint" Header="Base URL" PlaceholderText="https://api.example.com/v1" TextChanged="AddressChanged"/>
-    <PasswordBox x:Name="Secret" Header="API Key" PasswordRevealMode="Hidden"/>
-    <ComboBox x:Name="Protocol" Header="请求类型" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="ProtocolChanged"><x:String>OpenAI Compatible（Chat Completions）</x:String><x:String>OpenAI Responses</x:String><x:String>Anthropic Messages</x:String></ComboBox>
-    <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <TextBox x:Name="ModelId" Header="手动添加模型 ID" PlaceholderText="例如 gpt-6"/>
-      <Button Grid.Column="1" Content="添加模型" VerticalAlignment="Bottom" Click="AddModel"/>
-      <Button Grid.Column="2" x:Name="RemoveModelButton" Content="移除手动模型" VerticalAlignment="Bottom" Click="RemoveModel"/>
+    <Border Height="1" Background="{ThemeResource RunvokeLineBrush}" Margin="0,0,0,18" />
+
+    <Grid ColumnSpacing="14">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="166" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+
+      <StackPanel VerticalAlignment="Top">
+        <TextBlock Text="服务商" Style="{StaticResource RunvokeKickerTextStyle}" FontSize="11" Margin="0,2,0,8" />
+        <ItemsControl x:Name="ServiceListItems" ItemTemplate="{StaticResource ServiceRailItemTemplate}" />
+        <Button Content="＋ 添加服务" Style="{StaticResource AiSmallOutlineButtonStyle}" HorizontalAlignment="Stretch" Margin="0,6,0,0" Click="AddService" AutomationProperties.Name="新增 AI 服务" />
+        <TextBlock Text="切换服务商时，未保存的修改会保留在当前草稿中。" FontSize="10" LineHeight="16" Foreground="{ThemeResource RunvokeSubtleBrush}" TextWrapping="Wrap" Margin="2,12,0,0" />
+      </StackPanel>
+
+      <StackPanel Grid.Column="1" Spacing="0">
+        <Grid Margin="0,0,0,14">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <StackPanel Spacing="3">
+            <TextBlock x:Name="ServiceTitle" Text="AI 服务" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeInkBrush}" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="ServiceSubtitle" Text="" FontSize="11" Foreground="{ThemeResource RunvokeMutedBrush}" TextWrapping="Wrap" />
+          </StackPanel>
+          <Border x:Name="DirtyBadge" Grid.Column="1" Padding="7,3" CornerRadius="3" Background="{ThemeResource RunvokeAccentSoftBrush}" VerticalAlignment="Top" Margin="10,0,0,0" Visibility="Collapsed">
+            <TextBlock Text="未保存更改" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeAccentStrongBrush}" />
+          </Border>
+        </Grid>
+
+        <Border BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,8">
+          <TextBlock Text="连接信息" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeInkBrush}" />
+        </Border>
+
+        <Grid Margin="0,12,0,2" ColumnSpacing="10">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+          <TextBlock Text="快速模板" VerticalAlignment="Center" Style="{StaticResource RunvokeSettingTitleStyle}" FontSize="11" Margin="0,0,2,0" />
+          <ComboBox x:Name="PresetComboBox" Grid.Column="1" HorizontalAlignment="Stretch" MinWidth="0" SelectedIndex="0" SelectionChanged="PresetChanged" AutomationProperties.Name="服务商快速模板">
+            <x:String>选择模板自动填入地址…</x:String>
+            <x:String>DeepSeek</x:String>
+            <x:String>OpenAI</x:String>
+            <x:String>Anthropic (Claude)</x:String>
+            <x:String>Kimi (Moonshot)</x:String>
+            <x:String>智谱 GLM</x:String>
+            <x:String>通义千问</x:String>
+            <x:String>Ollama（本机）</x:String>
+          </ComboBox>
+        </Grid>
+
+        <Grid ColumnSpacing="10" Margin="0,10,0,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="1.25*" /></Grid.ColumnDefinitions>
+          <TextBox x:Name="ServiceName" Header="服务名称" MinWidth="0" PlaceholderText="例如 DeepSeek" TextChanged="FormField_Changed" AutomationProperties.Name="服务名称" />
+          <ComboBox x:Name="Protocol" Grid.Column="1" MinWidth="0" Padding="10,0,24,0" HorizontalContentAlignment="Left" Header="接口类型" SelectedIndex="0" SelectionChanged="ProtocolChanged" AutomationProperties.Name="接口类型">
+            <x:String>Chat Completions</x:String>
+            <x:String>OpenAI Responses</x:String>
+            <x:String>Anthropic Messages</x:String>
+          </ComboBox>
+        </Grid>
+        <TextBlock Text="大多数 OpenAI 兼容服务（DeepSeek、Kimi、通义及中转站）保持默认 Chat Completions 即可。" FontSize="10" Foreground="{ThemeResource RunvokeSubtleBrush}" Margin="2,5,0,0" TextWrapping="Wrap" />
+
+        <TextBox x:Name="Endpoint" Header="服务地址（Base URL）" FontFamily="{StaticResource RunvokeMonoFont}" FontSize="12" PlaceholderText="https://api.example.com/v1" TextChanged="EndpointChanged" Margin="0,10,0,0" AutomationProperties.Name="服务地址 Base URL" />
+        <TextBlock Text="支持直接填写域名，请求时自动补全 /v1；本机回环地址可使用 HTTP。" FontSize="10" Foreground="{ThemeResource RunvokeSubtleBrush}" Margin="2,4,0,0" TextWrapping="Wrap" />
+
+        <PasswordBox x:Name="Secret" Header="API Key" PasswordRevealMode="Peek" PlaceholderText="输入 API Key，本机服务可留空" PasswordChanged="FormField_Changed" Margin="0,10,0,0" AutomationProperties.Name="API Key" />
+        <TextBlock x:Name="SecretNote" Text="密钥仅保存在 Windows 当前用户凭据管理器中。" FontSize="10" Foreground="{ThemeResource RunvokeSubtleBrush}" Margin="2,4,0,0" TextWrapping="Wrap" />
+
+        <Border BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,8" Margin="0,22,0,0">
+          <Grid>
+            <TextBlock Text="模型" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource RunvokeInkBrush}" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" VerticalAlignment="Center">
+              <TextBlock x:Name="ModelCountText" Text="" FontSize="11" Foreground="{ThemeResource RunvokeMutedBrush}" VerticalAlignment="Center" />
+              <Button x:Name="RefreshButton" Content="获取模型" Style="{StaticResource AiSmallOutlineButtonStyle}" MinHeight="28" Click="RefreshModels" AutomationProperties.Name="从服务获取模型列表" />
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <TextBlock Text="从服务自动获取或手动添加。点击模型右侧标签可配置该模型的思考强度。" Style="{StaticResource RunvokeSettingNoteStyle}" FontSize="11" Margin="0,8,0,10" MaxWidth="600" />
+
+        <Grid ColumnSpacing="8" Margin="0,0,0,10">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <TextBox x:Name="ModelId" PlaceholderText="手动输入模型 ID，多个可用逗号分隔，回车添加" KeyDown="ModelId_KeyDown" MinHeight="32" AutomationProperties.Name="手动添加模型 ID" />
+          <Button Grid.Column="1" Content="添加" Style="{StaticResource AiSmallOutlineButtonStyle}" MinHeight="32" Click="AddModels" />
+        </Grid>
+
+        <Border BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="1" CornerRadius="4" Background="{ThemeResource RunvokeSurfaceBrush}">
+          <StackPanel>
+            <TextBlock x:Name="ModelEmptyText" Text="还没有模型。点击右上角「获取模型」自动拉取，或在上方手动输入模型 ID 添加。" Padding="14,18" FontSize="11" LineHeight="18" Foreground="{ThemeResource RunvokeMutedBrush}" TextWrapping="Wrap" />
+            <ItemsControl x:Name="ModelListItems" ItemTemplate="{StaticResource ModelRowTemplate}" />
+          </StackPanel>
+        </Border>
+
+        <Border BorderBrush="{ThemeResource RunvokeLineBrush}" BorderThickness="0,1,0,0" Margin="0,20,0,0" Padding="0,14,0,0">
+          <StackPanel Spacing="10">
+            <Grid ColumnSpacing="8">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+              <ProgressRing x:Name="BusyRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center" />
+              <TextBlock x:Name="Feedback" Grid.Column="1" Text="所有修改将在点击「保存服务」后统一生效。" FontSize="11" LineHeight="17" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" AutomationProperties.LiveSetting="Polite" />
+            </Grid>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+              <Button x:Name="DeleteButton" Content="删除服务" Style="{StaticResource RunvokeDangerButtonStyle}" MinHeight="34" VerticalAlignment="Center" Click="DeleteService" />
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                <Button x:Name="RevertButton" Content="放弃更改" Style="{StaticResource AiSmallOutlineButtonStyle}" MinHeight="34" Padding="14,0" Foreground="{ThemeResource RunvokeMutedBrush}" Visibility="Collapsed" Click="RevertChanges" />
+                <Button x:Name="SaveButton" Content="保存服务" Style="{StaticResource RunvokePrimaryButtonStyle}" MinWidth="116" MinHeight="36" FontSize="12" Padding="18,0" Click="SaveService" ToolTipService.ToolTip="一次保存服务信息、模型列表与思考强度设置（Ctrl+S）" />
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+        </Border>
+      </StackPanel>
     </Grid>
-    <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="保存服务" Style="{StaticResource RunvokePrimaryButtonStyle}" Click="SaveService"/><Button x:Name="DeleteButton" Content="删除服务" Click="DeleteService"/></StackPanel>
-    <Border Height="1" Background="{ThemeResource RunvokeLineBrush}"/>
-    <ComboBox x:Name="TestModel" Header="已保存的模型" HorizontalAlignment="Stretch" PlaceholderText="选择要测试的模型"/>
-    <StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="RefreshButton" Content="刷新模型" Click="RefreshModels"/><Button x:Name="TestButton" Content="测试对话" Click="TestChat"/></StackPanel>
-    <TextBlock x:Name="Feedback" TextWrapping="Wrap" Foreground="{ThemeResource RunvokeMutedBrush}" AutomationProperties.LiveSetting="Polite"/>
-    <Border Height="1" Background="{ThemeResource RunvokeLineBrush}"/>
-    <TextBlock Text="模型思考强度" Style="{StaticResource RunvokeSettingTitleStyle}"/>
-    <ComboBox x:Name="ThinkingModel" Header="选择模型" HorizontalAlignment="Stretch" PlaceholderText="选择要配置的模型" SelectionChanged="ThinkingModelChanged"/>
-    <CheckBox x:Name="EnableThinking" Content="此模型启用思考强度选择" Click="EnableThinking_Click"/>
-    <TextBox x:Name="ThinkingParameter" Header="请求字段路径" PlaceholderText="reasoning_effort" />
-    <TextBox x:Name="ThinkingOptions" Header="选项（显示名=请求值，每行一项）" PlaceholderText="低=low&#10;中=medium&#10;高=high" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" MaxHeight="144"/>
-    <TextBox x:Name="ThinkingAdditional" Header="附加请求字段（字段路径=JSON 值）" PlaceholderText="thinking.type=&quot;adaptive&quot;&#10;thinking.budget_tokens=8192" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="52" MaxHeight="108"/>
-    <TextBlock Text="不同接口或服务商支持的字段与值可能不同，可按模型文档修改。先保存服务和模型，再保存此项设置。" Style="{StaticResource RunvokeSettingNoteStyle}" TextWrapping="Wrap"/>
-    <Button x:Name="SaveThinkingButton" Content="保存模型思考设置" Click="SaveThinking"/>
-    <Button Content="打开 AI 对话" Click="OpenChat"/>
   </StackPanel>
 </UserControl>
