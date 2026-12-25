@@ -74,11 +74,18 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         SettingsSectionList.SelectedItem = AiSettingsItem;
         Activate();
     }
-    private bool _sizeInitialized;
     private bool _rebuildingSidebar;
     private volatile bool _suppressWorkspaceReload;
     private int _workspaceReloadQueued;
     private bool _refreshingRuns;
+    private bool _startupWorkspaceReady;
+    private bool _startupSettingsReady;
+    private bool _startupOverlayDismissed;
+    private bool _startupOverlayLoaded;
+    private IntPtr _mainHandle;
+    private BackdropBrushHook? _backdrop;
+    internal event Action? StartupReadyForHandoff;
+    private bool _startupHandoffQueued;
 
     public ObservableCollection<ProjectConfig> Projects { get; } = [];
     public ObservableCollection<ProjectConfig> VisibleProjects { get; } = [];
@@ -217,6 +224,22 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     public MainWindow()
     {
         InitializeComponent();
+        var windowHandle = WindowNative.GetWindowHandle(this);
+        _mainHandle = windowHandle;
+        var (dark, reduceMotion) = _settingsStore.ReadStartupPreferences();
+        if (dark) _settings.Theme = "dark";
+        _settings.ReduceMotion = reduceMotion;
+        DropRoot.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+        _backdrop = new BackdropBrushHook(windowHandle, dark);
+        InstallMinSizeConstraint(windowHandle);
+        StartupPlacement.Apply(windowHandle);
+        StartupOverlay.Loaded += (_, _) =>
+        {
+            _startupOverlayLoaded = true;
+            AnimateStartupContent();
+            StartStartupWork();
+            DismissStartupOverlayWhenReady();
+        };
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         HandCursor.Attach(RootGrid);
@@ -225,7 +248,6 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         HandCursor.SetResizeCursor(SettingsSplitterHost);
         HandCursor.SetResizeCursor(SettingsSplitterSurface);
         AttachProjectDrag();
-        BuildMcpToolToggles();
         NotifPositionPillHost.Loaded += (_, _) => UpdateNotificationPositionPill(animate: false);
         // The pill host sits in a Collapsed panel at startup, so its width is zero until the
         // section is first shown; reposition when it gains a real size instead of staying at (0,0).
@@ -253,6 +275,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         Closed += (_, _) => _companionWindow?.Close();
         Closed += (_, _) =>
         {
+            _backdrop?.Dispose();
+            _backdrop = null;
+        };
+        Closed += (_, _) =>
+        {
             _gitStatusRequest++;
             _gitStatusCancellation?.Cancel();
         };
@@ -262,6 +289,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             if (_mainAppWindow is null)
             {
                 var handle = WindowNative.GetWindowHandle(this);
+                _mainHandle = handle;
                 _mainAppWindow = AppWindow.GetFromWindowId(Microsoft.UI.Win32Interop.GetWindowIdFromWindow(handle));
                 var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Runvoke.ico");
                 if (File.Exists(iconPath)) _mainAppWindow.SetIcon(iconPath);
@@ -273,25 +301,6 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
                 ApplyTitleBarTheme(_settings.Theme == "dark");
                 _mainAppWindow.Closing += MainAppWindow_Closing;
                 InstallMinSizeConstraint(handle);
-                if (!_sizeInitialized)
-                {
-                    _sizeInitialized = true;
-                    // Match the Tauri baseline default window (1020x820) instead of
-                    // inheriting whatever size Windows restored from the last session.
-                    var scale = GetWindowScale(handle);
-                    var area = DisplayArea.GetFromWindowId(
-                        Microsoft.UI.Win32Interop.GetWindowIdFromWindow(handle),
-                        DisplayAreaFallback.Primary).WorkArea;
-                    var width = Math.Min((int)(1020 * scale), area.Width);
-                    var height = Math.Min((int)(820 * scale), area.Height);
-                    _mainAppWindow.Resize(new SizeInt32(width, height));
-                    _mainAppWindow.Move(new PointInt32(
-                        area.X + Math.Max(0, (area.Width - width) / 2),
-                        area.Y + Math.Max(0, (area.Height - height) / 2)));
-                }
-                var tray = _tray ??= new TrayService(ActivateWindow, StopAllFromTrayAsync, ExitFromTray);
-                tray.SetVisible(_settings.MinimizeToTray);
-                EnsureNotificationWindow(handle);
             }
         };
         _core.RuntimeStatusChanged += (_, status) => DispatcherQueue.TryEnqueue(() => ApplyRuntimeStatus(status));
@@ -317,12 +326,23 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             });
         };
         UpdateLogFilterButtons();
-        _ = DiagnosticLog.ObserveAsync(LoadWorkspaceAsync(), "Startup.LoadWorkspace");
-        _ = DiagnosticLog.ObserveAsync(LoadSettingsAsync(), "Startup.LoadSettings");
         _updateTimer = DispatcherQueue.CreateTimer();
         _updateTimer.Interval = TimeSpan.FromMinutes(30);
         _updateTimer.Tick += async (_, _) => await CheckForUpdateAsync(false);
         _updateTimer.Start();
+    }
+
+    // Startup loads and tray creation are deferred until the splash frame is on screen; doing
+    // them in the constructor blocked the first XAML frame and left a blank canvas on startup.
+    private bool _startupWorkStarted;
+    private void StartStartupWork()
+    {
+        if (_startupWorkStarted) return;
+        _startupWorkStarted = true;
+        var tray = _tray ??= new TrayService(ActivateWindow, StopAllFromTrayAsync, ExitFromTray);
+        tray.SetVisible(_settings.MinimizeToTray);
+        _ = DiagnosticLog.ObserveAsync(LoadWorkspaceAsync(), "Startup.LoadWorkspace");
+        _ = DiagnosticLog.ObserveAsync(LoadSettingsAsync(), "Startup.LoadSettings");
     }
 
     public MainWindow ViewModel => this;
@@ -448,6 +468,14 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             _ = PrefetchGitStatusAsync();
         }
         catch (Exception error) { await ShowErrorAsync("无法读取项目配置", error); }
+        finally
+        {
+            if (!_startupWorkspaceReady)
+            {
+                _startupWorkspaceReady = true;
+                DismissStartupOverlayWhenReady();
+            }
+        }
     }
 
     private void DropRoot_DragOver(object sender, DragEventArgs args)
@@ -1052,7 +1080,105 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             DispatcherQueue.TryEnqueue(() => _ = MaybePromptProjectImportAsync());
         }
         catch (Exception error) { await ShowErrorAsync("读取设置失败", error); }
-        finally { _loadingSettings = false; }
+        finally
+        {
+            _loadingSettings = false;
+            if (!_startupSettingsReady)
+            {
+                _startupSettingsReady = true;
+                DismissStartupOverlayWhenReady();
+            }
+        }
+    }
+
+    private void DismissStartupOverlayWhenReady()
+    {
+        if (!_startupWorkspaceReady || !_startupSettingsReady || _startupOverlayDismissed || !_startupOverlayLoaded) return;
+        _startupOverlayDismissed = true;
+        StartupOverlay.IsHitTestVisible = false;
+        if (_settings.ReduceMotion)
+        {
+            StartupOverlay.Visibility = Visibility.Collapsed;
+            QueueStartupHandoffReady();
+            QueueNotificationPreheat();
+            return;
+        }
+
+        var fade = new DoubleAnimation
+        {
+            From = 1,
+            To = 0,
+            Duration = new Duration(TimeSpan.FromMilliseconds(180)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(fade, StartupOverlay);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(fade);
+        storyboard.Completed += (_, _) =>
+        {
+            StartupOverlay.Visibility = Visibility.Collapsed;
+            QueueStartupHandoffReady();
+            QueueNotificationPreheat();
+        };
+        storyboard.Begin();
+    }
+
+    private void QueueStartupHandoffReady()
+    {
+        if (_startupHandoffQueued) return;
+        _startupHandoffQueued = true;
+        CompositionTarget.Rendering += OnStartupHandoffRendering;
+    }
+
+    private void OnStartupHandoffRendering(object? sender, object args)
+    {
+        CompositionTarget.Rendering -= OnStartupHandoffRendering;
+        DispatcherQueue.TryEnqueue(() => StartupReadyForHandoff?.Invoke());
+    }
+
+    private void AnimateStartupContent()
+    {
+        if (_settings.ReduceMotion)
+        {
+            StartupContent.Opacity = 1;
+            StartupContentOffset.Y = 0;
+            return;
+        }
+
+        var storyboard = new Storyboard();
+        var fade = new DoubleAnimation
+        {
+            From = 0,
+            To = 1,
+            Duration = new Duration(TimeSpan.FromMilliseconds(180)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(fade, StartupContent);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        storyboard.Children.Add(fade);
+
+        var rise = new DoubleAnimation
+        {
+            From = 8,
+            To = 0,
+            Duration = new Duration(TimeSpan.FromMilliseconds(220)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(rise, StartupContentOffset);
+        Storyboard.SetTargetProperty(rise, "Y");
+        storyboard.Children.Add(rise);
+        storyboard.Begin();
+    }
+
+    // Creating the notification window costs a second XAML tree; run it after the workspace is
+    // visible so it never stalls the splash's first frame.
+    private void QueueNotificationPreheat()
+    {
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (_mainHandle != IntPtr.Zero) EnsureNotificationWindow(_mainHandle);
+        });
     }
 
     private async Task MaybePromptProjectImportAsync()

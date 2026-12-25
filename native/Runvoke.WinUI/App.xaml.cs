@@ -11,6 +11,10 @@ public partial class App : Application
 
     private Mutex? _instanceMutex;
     public Window? MainWindow { get; private set; }
+    private SplashWindow? _splash;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _startupFallback;
+    private bool _splashPainted;
+    private bool _splashMinimumElapsed;
 
     public App()
     {
@@ -35,13 +39,67 @@ public partial class App : Application
         Core.DiagnosticLog.BeginSession();
         try
         {
-            MainWindow ??= new MainWindow();
-            MainWindow.Activate();
-            Core.DiagnosticLog.Info("MainWindow.Activated");
+            var (dark, reduceMotion) = new Core.SettingsStoreService().ReadStartupPreferences();
+            var splash = new SplashWindow(dark, reduceMotion);
+            _splash = splash;
+            splash.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_splash, splash)) _splash = null;
+            };
+            splash.Activate();
+            Core.DiagnosticLog.Info("Splash.Show");
+
+            _startupFallback = splash.DispatcherQueue.CreateTimer();
+            _startupFallback.Interval = TimeSpan.FromMilliseconds(1800);
+            _startupFallback.IsRepeating = false;
+            _startupFallback.Tick += (_, _) =>
+            {
+                _startupFallback?.Stop();
+                _splashMinimumElapsed = true;
+                TryShowMainWindow(splash);
+            };
+            _startupFallback.Start();
+            splash.Painted += () => splash.DispatcherQueue.TryEnqueue(() =>
+            {
+                _splashPainted = true;
+                TryShowMainWindow(splash);
+            });
         }
         catch (Exception error)
         {
             Core.DiagnosticLog.Fatal("App.OnLaunched", error);
+            throw;
+        }
+    }
+
+    private void TryShowMainWindow(SplashWindow splash)
+    {
+        if (_splashPainted && _splashMinimumElapsed) ShowMainWindow(splash);
+    }
+
+    private void ShowMainWindow(SplashWindow splash)
+    {
+        if (MainWindow is not null) return;
+        try
+        {
+            var window = new MainWindow();
+            MainWindow = window;
+            window.StartupReadyForHandoff += () =>
+            {
+                splash.BeginHandoff(() =>
+                {
+                    try { splash.Close(); }
+                    catch (Exception error) { Core.DiagnosticLog.Error("Splash.Close", error); }
+                });
+            };
+            window.Activate();
+            Core.DiagnosticLog.Info("MainWindow.Activated");
+        }
+        catch (Exception error)
+        {
+            Core.DiagnosticLog.Fatal("App.ShowMainWindow", error);
+            try { splash.Close(); }
+            catch (Exception closeError) { Core.DiagnosticLog.Error("Splash.Close", closeError); }
             throw;
         }
     }

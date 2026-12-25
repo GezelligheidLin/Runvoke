@@ -1173,5 +1173,18 @@
         <TextBlock Text="目录将被规范化、去重并推断启动命令，不会自动运行" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
       </StackPanel>
     </Border>
+    <Grid x:Name="StartupOverlay" Background="{ThemeResource RunvokeCanvasBrush}" IsHitTestVisible="True">
+      <StackPanel x:Name="StartupContent" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Opacity="0">
+        <StackPanel.RenderTransform>
+          <TranslateTransform x:Name="StartupContentOffset" Y="8" />
+        </StackPanel.RenderTransform>
+        <Image Source="ms-appx:///Assets/BrandMark.png" Width="58" Height="58" HorizontalAlignment="Center" />
+        <StackPanel Spacing="4">
+          <TextBlock Text="Runvoke" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeInkBrush}" />
+          <TextBlock Text="正在准备工作台" FontSize="13" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+        </StackPanel>
+        <ProgressRing Width="18" Height="18" IsActive="True" Foreground="{ThemeResource RunvokeAccentStrongBrush}" HorizontalAlignment="Center" />
+      </StackPanel>
+    </Grid>
   </Grid>
 </Window>

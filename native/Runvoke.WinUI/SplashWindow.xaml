@@ -1,0 +1,19 @@
+<Window
+    x:Class="Runvoke.WinUI.SplashWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Runvoke">
+  <Grid x:Name="Root" Background="{ThemeResource RunvokeCanvasBrush}">
+    <StackPanel x:Name="Body" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Opacity="0">
+      <StackPanel.RenderTransform>
+        <TranslateTransform x:Name="ContentOffset" Y="8" />
+      </StackPanel.RenderTransform>
+      <Image x:Name="BrandMarkImage" Source="ms-appx:///Assets/BrandMark.png" Width="58" Height="58" HorizontalAlignment="Center" ImageOpened="BrandMarkImage_ImageOpened" />
+      <StackPanel Spacing="4">
+        <TextBlock Text="Runvoke" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeInkBrush}" />
+        <TextBlock Text="正在准备工作台" FontSize="13" HorizontalAlignment="Center" Foreground="{ThemeResource RunvokeMutedBrush}" />
+      </StackPanel>
+      <ProgressRing Width="18" Height="18" IsActive="True" Foreground="{ThemeResource RunvokeAccentStrongBrush}" HorizontalAlignment="Center" />
+    </StackPanel>
+  </Grid>
+</Window>
