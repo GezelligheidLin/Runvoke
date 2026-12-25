@@ -78,14 +78,17 @@ jobs:
           $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
           if (-not $msbuild) { throw 'MSBuild was not found.' }
           $payload = Join-Path $env:RUNNER_TEMP 'runvoke-native-payload'
+          $openCodePath = Join-Path $env:RUNNER_TEMP 'runvoke-opencode.exe'
+          & 'native/installer/fetch-opencode.ps1' -OutputPath $openCodePath
           & $msbuild 'native/Runvoke.WinUI/Runvoke.WinUI.csproj' -restore -t:Publish `
             -p:Configuration=Release -p:Platform=x64 -p:RuntimeIdentifier=win-x64 `
-            "-p:PublishDir=$payload/" -v:m
+            "-p:RunvokeOpenCodePath=$openCodePath" "-p:PublishDir=$payload/" -v:m
           if ($LASTEXITCODE -ne 0) { throw 'Native publish failed.' }
+          Remove-Item $openCodePath -Force
           dotnet publish 'native/Runvoke.Setup/Runvoke.Setup.csproj' -c Release -r win-x64 `
             -p:Version=$env:NATIVE_VERSION -p:StripSymbols=true -o $payload
           if ($LASTEXITCODE -ne 0) { throw 'Installer helper publish failed.' }
-          foreach ($file in @('Runvoke.WinUI.exe', 'Runvoke.Setup.exe', 'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'Runvoke.WinUI.pri', 'App.xbf', 'MainWindow.xbf')) {
+          foreach ($file in @('Runvoke.WinUI.exe', 'Runvoke.Setup.exe', 'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'Runvoke.WinUI.pri', 'App.xbf', 'MainWindow.xbf', 'tools/opencode.exe')) {
             if (-not (Test-Path (Join-Path $payload $file))) { throw "Missing runtime file $file." }
           }
           Get-ChildItem $payload -Filter '*.pdb' -Recurse | Remove-Item
